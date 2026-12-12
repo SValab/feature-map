@@ -1,0 +1,38 @@
+{
+  "schema_version": "0.1",
+  "id": "feat.supplier.approve",
+  "kind": "feature",
+  "name": "Approve Supplier",
+  "summary": "Staff approve a pending supplier, who may then trade.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "classification": {
+    "domain": "domain.supplier-management",
+    "capability": "cap.supplier-lifecycle",
+    "modules": [
+      "module.administration-portal"
+    ]
+  },
+  "actors": [
+    "administrator"
+  ],
+  "entry_points": [
+    {
+      "id": "entry.supplier.approve.api",
+      "type": "api",
+      "description": "Approve action in the Administration Portal"
+    }
+  ],
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

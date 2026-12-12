@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.1",
+  "id": "module.supplier-desk",
+  "kind": "module",
+  "name": "Supplier Desk",
+  "summary": "Self-service area where suppliers act for themselves.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

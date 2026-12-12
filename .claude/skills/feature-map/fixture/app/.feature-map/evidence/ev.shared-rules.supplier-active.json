@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.shared-rules.supplier-active",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/shared/rules.js",
+      "symbol": "isSupplierActive",
+      "lines": "4-6"
+    }
+  ],
+  "claims": [
+    {
+      "record": "rule.supplier.active",
+      "claim": "A supplier counts as active only when its status is exactly active."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z"
+}

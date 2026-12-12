@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "outcome.schema.json",
+  "title": "Outcome: a meaningful result or externally observable state change",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^outcome\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "outcome" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "result": { "description": "Did the person do what they set out to do in this workflow? success when they did, failure when they did not, neutral when neither. Every outcome needs one.", "enum": ["success", "failure", "neutral"] },
+    "message": { "description": "The exact words the person sees, with each variable part in braces in domain words, such as \"Item {item name} is locked by {person}\". A failure needs this or shown false.", "$ref": "common.schema.json#/$defs/text" },
+    "shown": { "description": "false when nothing on screen tells the person. A failure needs this or message.", "const": false },
+    "next_step": { "description": "What the person does next. A failure needs one.", "$ref": "common.schema.json#/$defs/text" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  },
+  "$defs": {
+    "told": {
+      "description": "What tells a person about a failure: the message, or shown false. Exactly one.",
+      "oneOf": [{ "required": ["message"] }, { "required": ["shown"] }]
+    }
+  }
+}

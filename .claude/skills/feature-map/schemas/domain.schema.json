@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "domain.schema.json",
+  "title": "Domain: a business area or problem space",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^domain\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "domain" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "parent": { "$ref": "common.schema.json#/$defs/ref" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

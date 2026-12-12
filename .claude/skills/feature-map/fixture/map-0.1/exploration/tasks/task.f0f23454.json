@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.1",
+  "id": "task.f0f23454",
+  "kind": "exploration-task",
+  "target": "feat.order.expire-stale",
+  "work": "verify",
+  "origin": "exploration",
+  "objective": "Find what schedules the expiry job, and confirm the 30-day rule by running the job against sample orders.",
+  "scope": "domain.procurement",
+  "priority": {
+    "importance": 3,
+    "uncertainty": 4,
+    "cost": 2
+  },
+  "state": "queued",
+  "stop_reason": null,
+  "source_revision": null,
+  "dedup_key": "feat.order.expire-stale|verify",
+  "completed_steps": [],
+  "remaining": [],
+  "evidence": [],
+  "blocked_by": [],
+  "mandatory": false,
+  "run": null,
+  "created_run": 0,
+  "created_at": "2026-10-13T22:57:21.418Z",
+  "updated_at": "2026-10-13T22:57:21.421Z"
+}

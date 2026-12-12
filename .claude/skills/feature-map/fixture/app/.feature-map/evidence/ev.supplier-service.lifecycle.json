@@ -1,0 +1,40 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.supplier-service.lifecycle",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/suppliers/supplier-service.js",
+      "symbol": "registerSupplier",
+      "lines": "4-10"
+    },
+    {
+      "path": "src/suppliers/supplier-service.js",
+      "symbol": "approveSupplier",
+      "lines": "12-16"
+    },
+    {
+      "path": "src/suppliers/supplier-service.js",
+      "symbol": "suspendSupplier",
+      "lines": "18-24"
+    }
+  ],
+  "claims": [
+    {
+      "record": "feat.supplier.register",
+      "claim": "A new supplier needs a name and a tax number that no other supplier uses, and starts as pending."
+    },
+    {
+      "record": "feat.supplier.approve",
+      "claim": "Only a pending supplier can be approved; approval makes the supplier active."
+    },
+    {
+      "record": "feat.supplier.suspend",
+      "claim": "Only an active supplier can be suspended, and a reason is required."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z"
+}

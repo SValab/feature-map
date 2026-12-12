@@ -1,0 +1,15 @@
+#!/bin/sh
+# Block the commit when the feature-map skill's tests fail.
+top="$(git rev-parse --show-toplevel)"
+log="$top/.scratch/pre-commit-failure.log"
+cd "$top/.claude/skills/feature-map/scripts" || exit 1
+# Git sets these for the hook. Left set, the tests' throwaway repos would write into this repo.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+mkdir -p "$top/.scratch"
+if npm test --silent > "$log" 2>&1; then
+  rm -f "$log"
+  exit 0
+fi
+grep -E "^not ok|^# (tests|pass|fail)" "$log" >&2
+echo "pre-commit: feature-map tests failed; commit blocked. The full output is in $log" >&2
+exit 1

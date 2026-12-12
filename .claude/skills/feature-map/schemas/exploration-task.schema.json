@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "exploration-task.schema.json",
+  "title": "Exploration task: one unit of investigation work on the frontier",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "target", "work", "origin", "objective", "priority", "state", "dedup_key", "created_at"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^task\\.[a-z0-9]+(-[a-z0-9]+)*$" },
+    "kind": { "const": "exploration-task" },
+    "target": { "description": "A record id, a source path, or a short name for something not yet recorded.", "$ref": "common.schema.json#/$defs/text" },
+    "work": { "enum": ["discover", "trace", "verify", "classify", "reinvestigate", "review", "fill"] },
+    "origin": { "enum": ["discovery", "exploration", "investigation", "sync", "human", "migration"] },
+    "objective": { "$ref": "common.schema.json#/$defs/text" },
+    "notes": {
+      "description": "Words added to the open task after it was queued, such as a second reader's report on the same record. Each note keeps the time it was added, and the objective stays as it was.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["added_at", "text"],
+        "properties": {
+          "added_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+          "text": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "gaps": { "description": "For fill work: the gaps of the target this task fills, such as message or next_step. fmap validate lets each one pass while the task is open, and fmap task done refuses the task while one remains. A warning, such as hidden_tasks, asks for a judgement: it does not hold the task open, and it stays quiet once the task is complete.", "$ref": "common.schema.json#/$defs/texts" },
+    "records": { "description": "For reinvestigate work whose target is not a record: the records it re-assesses. The task covers their gaps, and fmap task done refuses it while one remains.", "$ref": "common.schema.json#/$defs/refs" },
+    "scope": { "type": ["string", "null"] },
+    "priority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["importance", "uncertainty", "cost"],
+      "properties": {
+        "importance": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "uncertainty": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "cost": { "type": "integer", "minimum": 1, "maximum": 5 }
+      }
+    },
+    "state": { "enum": ["queued", "scoped", "tracing", "verifying", "reconciled", "complete", "blocked", "needs_review"] },
+    "resume_state": { "enum": ["queued", "scoped", "tracing", "verifying", "reconciled"] },
+    "stop_reason": { "type": ["string", "null"] },
+    "source_revision": { "$ref": "common.schema.json#/$defs/commit" },
+    "dedup_key": { "$ref": "common.schema.json#/$defs/text" },
+    "completed_steps": { "$ref": "common.schema.json#/$defs/texts" },
+    "remaining": { "$ref": "common.schema.json#/$defs/texts" },
+    "evidence": { "$ref": "common.schema.json#/$defs/refs" },
+    "blocked_by": { "$ref": "common.schema.json#/$defs/refs" },
+    "mandatory": { "type": "boolean" },
+    "run": { "type": ["integer", "null"] },
+    "created_run": { "type": "integer", "minimum": 0 },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "updated_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+  }
+}

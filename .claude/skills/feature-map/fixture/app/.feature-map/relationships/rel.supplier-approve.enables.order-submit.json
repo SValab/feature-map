@@ -1,0 +1,17 @@
+{
+  "schema_version": "0.2",
+  "id": "rel.supplier-approve.enables.order-submit",
+  "kind": "relationship",
+  "type": "enables",
+  "from": "feat.supplier.approve",
+  "to": "feat.order.submit",
+  "summary": "Only an approved supplier is active, and only an active supplier may submit orders.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

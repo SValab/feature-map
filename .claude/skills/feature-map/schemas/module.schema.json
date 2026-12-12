@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "module.schema.json",
+  "title": "Module: a grouping through which the product delivers functionality. An application, service, job, or data store behind it is a component. A library inside one belongs in evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^module\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "module" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow.schema.json",
+  "title": "Workflow: a directed graph of steps, decisions, and outcomes",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name"],
+  "$defs": {
+    "only_when": {
+      "description": "The setting values under which this part of the workflow happens: one set of setting ids and value ids that must all hold, or a list of such sets of which any one may hold.",
+      "anyOf": [
+        { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+        { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } } }
+      ]
+    }
+  },
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^flow\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "workflow" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description"],
+        "properties": {
+          "type": { "enum": ["user_action", "api_call", "schedule", "message", "event", "integration", "other"] },
+          "description": { "$ref": "common.schema.json#/$defs/text" },
+          "only_when": { "$ref": "#/$defs/only_when" }
+        }
+      }
+    },
+    "actors": { "$ref": "common.schema.json#/$defs/texts" },
+    "subject": { "description": "For a state machine: the thing whose status the steps change, such as a bid.", "$ref": "common.schema.json#/$defs/text" },
+    "settings": {
+      "description": "The settings that change how this task runs from one setup to the next. A step, a transition, or a trigger names the values it needs in only_when.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "set_by"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "name": { "description": "The setting's name in the business's words.", "$ref": "common.schema.json#/$defs/text" },
+          "kind": { "description": "choice: the value picks a route, the default; it needs values and a question. value: the value prints in the text of each step whose shows names the setting. list: rows printed inside each step whose shows names the setting, or under the drawing when no step does, such as a committee chain.", "enum": ["choice", "value", "list"] },
+          "grouped_by": { "description": "For a list whose rows differ by tender type: the id of the tender setting the rows follow. A setup's settings file then gives the rows for each of its tender types.", "type": "string", "minLength": 1 },
+          "set_by": { "$ref": "common.schema.json#/$defs/set_by" },
+          "applies_when": { "description": "The values of other settings under which this setting matters at all.", "$ref": "#/$defs/only_when" },
+          "question": { "description": "The question the manual asks a reader who is not sure of the setting, such as \"Must an approver approve answers to questions?\".", "$ref": "common.schema.json#/$defs/text" },
+          "read_from": { "description": "Where the live value sits, such as a table and its column, for whoever reads a setup's settings.", "$ref": "common.schema.json#/$defs/text" },
+          "when_empty": { "description": "For a value or list setting: the words a reader sees in place of the value when a setup leaves it empty, such as \"No order waits for approval.\".", "$ref": "common.schema.json#/$defs/text" },
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+                "name": { "$ref": "common.schema.json#/$defs/text" },
+                "tag": { "description": "The short label a diagram puts on each step that only this value brings in, such as \"Approval on\". The name stands in when it is missing.", "$ref": "common.schema.json#/$defs/text" },
+                "answer": { "description": "The answer a reader picks for this value, such as \"Yes\".", "$ref": "common.schema.json#/$defs/text" },
+                "effect": { "description": "What this value changes in the task, in the reader's words.", "$ref": "common.schema.json#/$defs/text" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "entry_steps": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type", "description"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "type": { "enum": ["action", "decision", "wait", "external", "outcome"] },
+          "description": { "$ref": "common.schema.json#/$defs/text" },
+          "actor": { "description": "Who does the step. For a swimlane, a process, a sequence, or a service blueprint, every step names one of the workflow's actors.", "type": "string" },
+          "async": { "type": "boolean" },
+          "status": { "description": "For a state machine: the status the subject holds once this step is done. Give it only on a step that changes the status.", "$ref": "common.schema.json#/$defs/text" },
+          "layer": { "description": "For a service blueprint: the row the step sits in. person: the person does it; seen: what the person sees; behind: work the person does not see; support: other systems.", "enum": ["person", "seen", "behind", "support"] },
+          "when": {
+            "description": "For a timeline: the day the step happens, counted from a date the business knows. Give it only on a step that happens on a set day.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["anchor"],
+            "oneOf": [{ "required": ["offset_days"] }, { "required": ["setting"] }],
+            "properties": {
+              "anchor": { "description": "The date the days count from, as it reads after \"the\" in a sentence, such as \"document expiry date\".", "$ref": "common.schema.json#/$defs/text" },
+              "offset_days": { "description": "Days from the anchor: negative before it, 0 on it, positive after it.", "type": "integer" },
+              "setting": { "description": "The id of the setting that gives the number of days, when each setup chooses it.", "type": "string", "minLength": 1 },
+              "repeat_days": { "description": "The step happens again this many days later, and again after that.", "type": "integer", "minimum": 1 },
+              "repeat_until_days": { "description": "The last day the step repeats on, counted from the anchor as offset_days is. Leave it out when the step repeats with no end.", "type": "integer" }
+            }
+          },
+          "shows": { "description": "The ids of the value and list settings whose value a manual built for one setup prints in this step.", "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "outcome": { "$ref": "common.schema.json#/$defs/ref" },
+          "only_when": { "$ref": "#/$defs/only_when" }
+        }
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "condition": { "$ref": "common.schema.json#/$defs/text" },
+          "if_status": { "description": "For a state machine: the transition is taken only while the subject holds this status. It names a status that some step sets.", "$ref": "common.schema.json#/$defs/text" },
+          "carries": { "description": "What passes from one actor to the next along this transition, such as the signed order. A process diagram prints it on the link.", "$ref": "common.schema.json#/$defs/text" },
+          "only_when": { "$ref": "#/$defs/only_when" }
+        }
+      }
+    },
+    "diagram": {
+      "description": "The agent's choice of how the manual draws this workflow, made by references/diagrams.md. Write it with fmap diagram, which stores the fingerprint of the workflow's shape.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "layout", "main_route", "fingerprint"],
+      "properties": {
+        "kind": { "enum": ["flowchart", "swimlane", "sequence", "state_machine", "timeline", "service_blueprint", "process"] },
+        "layout": { "enum": ["top_down", "spine_and_exits"] },
+        "main_route": { "description": "The step ids of the usual route, from an entry step along transitions. The manual numbers the steps along it.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+        "stages": {
+          "description": "The parts the manual splits the workflow into, in order: an overview with one box per stage, then one diagram per stage. Each step but an ending belongs to one stage. A timeline lists its steps under the stages, and a service blueprint draws them as its columns, at most 6.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "steps"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "description": "The stage's name in the business's words.", "type": "string", "minLength": 1 },
+              "steps": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } }
+            }
+          }
+        },
+        "fingerprint": { "description": "The shape the choice was made for: step ids, step types, step statuses, step layers, step days (when), actors, entry steps, transitions with their if_status, the only_when of steps and transitions, and the steps in each stage. fmap sync complete refuses while it differs from the workflow's shape.", "type": "string" }
+      }
+    },
+    "rules": { "$ref": "common.schema.json#/$defs/refs" },
+    "external_effects": { "$ref": "common.schema.json#/$defs/texts" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

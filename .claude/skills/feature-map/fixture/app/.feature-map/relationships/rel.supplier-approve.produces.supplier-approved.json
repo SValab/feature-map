@@ -1,0 +1,17 @@
+{
+  "schema_version": "0.2",
+  "id": "rel.supplier-approve.produces.supplier-approved",
+  "kind": "relationship",
+  "type": "produces",
+  "from": "feat.supplier.approve",
+  "to": "outcome.supplier.approved",
+  "summary": "Approving a pending supplier makes the supplier active.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

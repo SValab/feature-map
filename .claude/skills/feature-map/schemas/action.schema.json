@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "action.schema.json",
+  "title": "Action: a saved recipe that performs one feature on the running software, so the next agent runs it instead of exploring again",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name", "feature", "entry", "outcome"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^act\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "action" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "feature": { "description": "The feature the action performs.", "$ref": "common.schema.json#/$defs/ref" },
+    "entry": { "description": "The id of the entry point, among the feature's entry_points, that the action drives.", "$ref": "common.schema.json#/$defs/text" },
+    "outcome": { "description": "The outcome the action's check proves.", "$ref": "common.schema.json#/$defs/ref" },
+    "inputs": {
+      "description": "Each input the action takes, by name, with its type, and optionally a default after \" = \", as in \"number = 1\". A role input takes a role name with no spaces, such as admin, and its run records the role. A caller may leave out an input that has a default.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^(string|number|boolean|role)( = .*)?$" }
+    },
+    "boundary_inputs": {
+      "description": "How the action sets each value that a source line converts or null-tests, keyed by the value as the line writes it, such as req.body.qty, so a caller can run the action with that value blank, null, or non-numeric. Give each value exactly one of: input, a string input that takes blank, null, or non-numeric and sets the value that way; or cannot, why the action cannot set the value.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "input": { "type": "string", "minLength": 1 },
+          "cannot": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "expected_errors": {
+      "description": "Errors that a run of the action is expected to write to the logs, each as text that the log line holds, such as an error code (\"ORDER_LIMIT\") or a message. A log check that fails a run on an error leaves out each line that holds one of these.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "generated_columns": {
+      "description": "The columns whose values a run of the action makes at run time, such as the current date, a new GUID, or a generated name, keyed by database and then by table (\"orders\"). A check that two runs changed the same rows leaves out these columns, as it leaves out each table's identity column.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "forbid": {
+      "description": "For an outcome that says a user cannot do something: the forbidden target and each direct route to it that the check tries and expects refused. The check records each route it tries with the harness's forbid(ctx, slot, { target, refused, landed }).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "kind"],
+      "properties": {
+        "target": { "description": "The forbidden thing: the path of a page, such as /admin/suppliers, or the name of a procedure or a table.", "type": "string", "minLength": 1 },
+        "kind": { "description": "What the target is. A page target needs a typed_url slot, and a lands_on for each page route that names a node.", "enum": ["page", "procedure", "table"] },
+        "lands_on": { "description": "For a page target: the page a user ends on when the product refuses a route, such as the sign-in page or the page that asks for a new password. It is the default for each page route, typed_url and direct_post, that names no lands_on of its own. A path that starts with / is matched against the end of the URL's path; a grapher node ID, such as web/app/agreement.asp, matches a URL whose path ends it. The check asserts that each route lands there, so a check that passes on an error page or on another refusal fails.", "type": "string", "minLength": 1 },
+        "typed_url": { "description": "The page the check opens by typing its URL.", "$ref": "#/$defs/route" },
+        "direct_post": { "description": "The page the check posts to directly, without its form.", "$ref": "#/$defs/route" },
+        "direct_proc": { "description": "The stored procedure the check calls directly.", "$ref": "#/$defs/route" }
+      }
+    },
+    "facts": {
+      "description": "The business words for each key the scripts record with ctx.fact: an object with a sentence per value, or one sentence that holds {value}, for a free value such as an amount or a date.",
+      "type": "object",
+      "additionalProperties": { "type": ["string", "object"], "minLength": 1, "additionalProperties": { "$ref": "common.schema.json#/$defs/text" } }
+    },
+    "trigger": {
+      "description": "For an action with no page: the key of the job or procedure that performs the feature, such as job:expire-orders, and its business sentence. The run record keeps the key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "sentence"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z]+:\\S+$" },
+        "sentence": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    },
+    "watched": {
+      "description": "A business word for each watched value, by its column name.",
+      "type": "object",
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "watched_rows": {
+      "description": "For an action with no page: how a page that shows the watched rows, such as a review page, names each row. name is the column that holds the row's name, about is the column whose value says what kind of row it is, and plural is the business word for many such rows, such as suppliers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "plural"],
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/text" },
+        "about": { "$ref": "common.schema.json#/$defs/text" },
+        "plural": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    },
+    "codes": {
+      "description": "A business word for each code value, by column name and then by code.",
+      "type": "object",
+      "additionalProperties": { "type": "object", "additionalProperties": { "$ref": "common.schema.json#/$defs/text" } }
+    },
+    "new_rows": {
+      "description": "A business sentence for each new row the action names as an outcome, by table. A {column} in it stands for that column's value.",
+      "type": "object",
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "navigate": { "description": "The script that performs the feature, as a path under .feature-map/actions/.", "$ref": "common.schema.json#/$defs/text" },
+    "check": { "description": "The script that throws unless the outcome holds for this run, as a path under .feature-map/actions/.", "$ref": "common.schema.json#/$defs/text" },
+    "version": { "description": "A script that returns the commit the environment runs, such as from a version endpoint, as a path under .feature-map/actions/. A run records that commit unless --commit names one.", "$ref": "common.schema.json#/$defs/text" },
+    "since": { "description": "The commit where the feature first worked. The action applies to a branch only when this commit is an ancestor of the branch tip. fmap action accept sets it when it is missing.", "$ref": "common.schema.json#/$defs/commit" },
+    "accepted": {
+      "description": "Written by fmap action accept when the check failed without the action and on bad input, and then passed. Leave it to fmap.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check"],
+      "properties": {
+        "check": { "description": "The SHA-256 of the check script that was accepted, with line endings made alike.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "evidence": { "description": "The record id of the passing run of the acceptance. The run need not be in the map.", "$ref": "common.schema.json#/$defs/ref" },
+        "proves": {
+          "description": "One business sentence saying what the accepted check proves, which fmap action accept takes with --proves, sealed with the hash of the check it was written for. When that hash differs from the check's own, the sentence no longer holds.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sentence", "check"],
+          "properties": {
+            "sentence": { "$ref": "common.schema.json#/$defs/text" },
+            "check": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      }
+    },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" }
+  },
+  "$defs": {
+    "route": {
+      "description": "One route: node, what the check tries (the path it types, the path it posts to, or the procedure it calls), or na, why the route does not apply: no-form (no form posts to the target), page-gate (the page refuses before any code runs), or no-page (no page reaches the target). query is the search or command that shows the route, such as a code search for its handler. lands_on, on typed_url or direct_post, is the page this route must end on when the product refuses it, in place of the block's lands_on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "node": { "type": "string", "minLength": 1 },
+        "na": { "enum": ["no-form", "page-gate", "no-page"] },
+        "query": { "$ref": "common.schema.json#/$defs/text" },
+        "lands_on": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

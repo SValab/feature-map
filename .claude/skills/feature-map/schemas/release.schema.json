@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "release.schema.json",
+  "title": "Release: a named version of the product, and what changed for readers since the release before it on its line. fmap release writes it",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "label", "source_commit", "map_commit", "source_commit_date", "starting_release", "created_at", "entries", "corrections", "reader_text"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^release\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "release" },
+    "label": { "description": "The name people give the release.", "$ref": "common.schema.json#/$defs/text" },
+    "source_commit": { "description": "The source commit the release ships, which the map was synchronized to.", "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "map_commit": { "description": "The commit of the map's own repository when the release was named.", "$ref": "common.schema.json#/$defs/commit" },
+    "source_commit_date": { "description": "When the source commit was made.", "$ref": "common.schema.json#/$defs/timestamp" },
+    "starting_release": { "description": "The release before this one on its release line, or null for the line's first.", "$ref": "common.schema.json#/$defs/release_ref" },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "entries": { "description": "One change per record that a revision classed as a behaviour change.", "type": "array", "items": { "$ref": "common.schema.json#/$defs/reader_change" } },
+    "corrections": { "description": "Changes the map made to correct itself, apart from changes to the product.", "type": "array", "items": { "$ref": "common.schema.json#/$defs/reader_change" } },
+    "reader_text": { "$ref": "common.schema.json#/$defs/reader_texts" }
+  }
+}

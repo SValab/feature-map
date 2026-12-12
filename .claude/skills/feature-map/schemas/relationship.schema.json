@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "relationship.schema.json",
+  "title": "Relationship: a typed, directed connection that no record field already states",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "type", "from", "to"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^rel\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "relationship" },
+    "type": { "enum": ["produces", "depends_on", "enables", "invokes", "affects", "precedes", "triggers", "supersedes", "related_to"] },
+    "from": { "$ref": "common.schema.json#/$defs/ref" },
+    "to": { "$ref": "common.schema.json#/$defs/ref" },
+    "carries": { "$ref": "common.schema.json#/$defs/text", "description": "A handover only: what passes on to the next task, in the business's words." },
+    "tests": {
+      "type": "array",
+      "description": "A handover only: each test it meets. leads_to: A's result leads the person to B. queues_for: A queues its result where B takes work. requires: B refuses to start without it.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["leads_to", "queues_for", "requires"] }
+    },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

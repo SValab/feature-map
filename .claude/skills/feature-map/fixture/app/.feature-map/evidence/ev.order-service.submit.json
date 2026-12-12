@@ -1,0 +1,35 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.order-service.submit",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/orders/order-service.js",
+      "symbol": "APPROVAL_THRESHOLD",
+      "lines": "4"
+    },
+    {
+      "path": "src/orders/order-service.js",
+      "symbol": "submitOrder",
+      "lines": "6-14"
+    }
+  ],
+  "claims": [
+    {
+      "record": "feat.order.submit",
+      "claim": "Submitting an order sets it to submitted or to waiting for approval."
+    },
+    {
+      "record": "flow.order.submit",
+      "claim": "The supplier check comes first, then the empty-order check, then the threshold check."
+    },
+    {
+      "record": "rule.order.approval-threshold",
+      "claim": "The threshold is 10 000 and the comparison is strictly greater than."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z"
+}

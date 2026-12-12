@@ -1,0 +1,19 @@
+{
+  "schema_version": "0.2",
+  "id": "rel.supplier-approved.triggers.order-submit",
+  "kind": "relationship",
+  "type": "triggers",
+  "from": "outcome.supplier.approved",
+  "to": "feat.order.submit",
+  "carries": "The approved supplier",
+  "tests": ["requires"],
+  "summary": "Once staff approve a supplier, the supplier can submit purchase orders, which are refused from a supplier that is not active.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

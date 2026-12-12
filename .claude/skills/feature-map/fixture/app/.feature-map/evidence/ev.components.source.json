@@ -1,0 +1,69 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.components.source",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/portal/routes.js"
+    },
+    {
+      "path": "src/admin/routes.js"
+    },
+    {
+      "path": "src/suppliers/supplier-service.js",
+      "symbol": "registerSupplier, approveSupplier, suspendSupplier",
+      "lines": "26"
+    },
+    {
+      "path": "src/orders/order-service.js",
+      "symbol": "submitOrder",
+      "lines": "6"
+    },
+    {
+      "path": "src/jobs/expire-orders.js",
+      "symbol": "expireStaleOrders",
+      "lines": "6-15"
+    }
+  ],
+  "claims": [
+    {
+      "record": "component.supplier-desk",
+      "claim": "The portal passes a registration to the supplier service and an order to the order service.",
+      "rests_on": [
+        "src/portal/routes.js"
+      ]
+    },
+    {
+      "record": "component.administration-portal",
+      "claim": "The portal passes an approval and a suspension to the supplier service.",
+      "rests_on": [
+        "src/admin/routes.js"
+      ]
+    },
+    {
+      "record": "component.supplier-service",
+      "claim": "The service registers, approves, and suspends suppliers for the parts that call it.",
+      "rests_on": [
+        "registerSupplier, approveSupplier, suspendSupplier"
+      ]
+    },
+    {
+      "record": "component.order-service",
+      "claim": "The service takes a supplier and an order from the part that calls it, and submits the order.",
+      "rests_on": [
+        "submitOrder"
+      ]
+    },
+    {
+      "record": "component.order-expiry",
+      "claim": "The job goes through the orders it is given and expires the stale drafts.",
+      "rests_on": [
+        "expireStaleOrders"
+      ]
+    }
+  ],
+  "method": "Read which file calls which",
+  "observed_at": "2026-10-14T09:00:00Z"
+}

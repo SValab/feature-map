@@ -1,0 +1,8 @@
+{
+  "schema_version": "0.2",
+  "id": "outcome.supplier.approved",
+  "kind": "outcome",
+  "name": "Supplier approved",
+  "summary": "The supplier is active and may take orders.",
+  "result": "success"
+}

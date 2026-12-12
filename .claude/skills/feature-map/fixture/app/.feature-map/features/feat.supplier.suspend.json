@@ -1,0 +1,38 @@
+{
+  "schema_version": "0.2",
+  "id": "feat.supplier.suspend",
+  "kind": "feature",
+  "name": "Suspend Supplier",
+  "summary": "Staff stop an active supplier from trading and record why.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "classification": {
+    "domain": "domain.supplier-management",
+    "capability": "cap.supplier-lifecycle",
+    "modules": [
+      "module.administration-portal"
+    ]
+  },
+  "actors": [
+    "administrator"
+  ],
+  "entry_points": [
+    {
+      "id": "entry.supplier.suspend.api",
+      "type": "api",
+      "description": "Suspend action in the Administration Portal"
+    }
+  ],
+  "rules": [
+    "rule.supplier.active"
+  ],
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

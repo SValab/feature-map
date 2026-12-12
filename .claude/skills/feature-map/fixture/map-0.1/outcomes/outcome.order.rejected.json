@@ -1,0 +1,8 @@
+{
+  "schema_version": "0.1",
+  "id": "outcome.order.rejected",
+  "kind": "outcome",
+  "name": "Order refused",
+  "summary": "The order is not accepted.",
+  "result": "failure"
+}

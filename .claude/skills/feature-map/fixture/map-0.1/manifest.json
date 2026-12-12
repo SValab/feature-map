@@ -1,0 +1,13 @@
+{
+  "schema_version": "0.1",
+  "product": {
+    "id": "product.supplier-platform",
+    "name": "Supplier Platform",
+    "summary": "Lets suppliers register and take purchase orders, and lets staff control which suppliers may trade."
+  },
+  "repository": null,
+  "sync": {
+    "last_synchronized_commit": "1111111111111111111111111111111111111111",
+    "open_revision": null
+  }
+}

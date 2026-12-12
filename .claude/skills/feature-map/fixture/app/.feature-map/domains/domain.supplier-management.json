@@ -1,0 +1,15 @@
+{
+  "schema_version": "0.2",
+  "id": "domain.supplier-management",
+  "kind": "domain",
+  "name": "Supplier Management",
+  "summary": "Bringing suppliers onto the platform and controlling whether they may trade.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

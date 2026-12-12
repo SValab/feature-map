@@ -1,0 +1,24 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.order-tests.submit",
+  "kind": "evidence",
+  "type": "existing_test",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "test/orders.test.js"
+    }
+  ],
+  "claims": [
+    {
+      "record": "flow.order.submit",
+      "claim": "Tests describe the submitted, waiting-for-approval, and refused-supplier branches."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z",
+  "limitations": [
+    "The tests were read, not run.",
+    "No test covers an order with no lines."
+  ]
+}

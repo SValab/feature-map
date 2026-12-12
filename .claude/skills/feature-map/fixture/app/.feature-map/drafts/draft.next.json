@@ -1,0 +1,110 @@
+{
+  "schema_version": "0.2",
+  "id": "draft.next",
+  "kind": "draft",
+  "starting_release": null,
+  "entries": [],
+  "corrections": [],
+  "baseline": {
+    "captured_at": "2026-12-08T00:00:00Z",
+    "commit": "1111111111111111111111111111111111111111",
+    "reader_text": {
+      "domain.procurement": {
+        "summary": "Placing purchase orders with suppliers and keeping the order book tidy.",
+        "statements": [],
+        "messages": []
+      },
+      "domain.supplier-management": {
+        "summary": "Bringing suppliers onto the platform and controlling whether they may trade.",
+        "statements": [],
+        "messages": []
+      },
+      "cap.purchase-orders": {
+        "summary": "Accept orders, route large ones for approval, and retire abandoned drafts.",
+        "statements": [],
+        "messages": []
+      },
+      "cap.supplier-lifecycle": {
+        "summary": "Take a supplier from registration through approval to suspension.",
+        "statements": [],
+        "messages": []
+      },
+      "feat.order.expire-stale": {
+        "summary": "Draft orders that nobody has touched for a month are expired automatically.",
+        "statements": [],
+        "messages": []
+      },
+      "feat.order.submit": {
+        "summary": "A supplier submits an order. Large orders wait for approval.",
+        "statements": [],
+        "messages": []
+      },
+      "feat.supplier.approve": {
+        "summary": "Staff approve a pending supplier, who may then trade.",
+        "statements": [],
+        "messages": []
+      },
+      "feat.supplier.register": {
+        "summary": "A company applies to become a supplier. The application waits for approval.",
+        "statements": [],
+        "messages": []
+      },
+      "feat.supplier.suspend": {
+        "summary": "Staff stop an active supplier from trading and record why.",
+        "statements": [],
+        "messages": []
+      },
+      "flow.order.submit": {
+        "summary": "What happens from the moment a supplier submits an order.",
+        "statements": [],
+        "messages": []
+      },
+      "rule.order.approval-threshold": {
+        "summary": null,
+        "statements": [
+          "An order whose total is above the approval threshold waits for approval instead of being submitted."
+        ],
+        "messages": []
+      },
+      "rule.order.stale-expiry": {
+        "summary": null,
+        "statements": [
+          "A draft order that is more than 30 days old is expired."
+        ],
+        "messages": []
+      },
+      "rule.supplier.active": {
+        "summary": null,
+        "statements": [
+          "Only a supplier whose status is active may submit orders or be suspended."
+        ],
+        "messages": []
+      },
+      "outcome.order.pending-approval": {
+        "summary": "The order is held until someone approves it.",
+        "statements": [],
+        "messages": []
+      },
+      "outcome.order.rejected": {
+        "summary": "The order is not accepted.",
+        "statements": [],
+        "messages": []
+      },
+      "outcome.order.submitted": {
+        "summary": "The order goes to the supplier.",
+        "statements": [],
+        "messages": []
+      },
+      "rel.supplier-approve.enables.order-submit": {
+        "summary": "Only an approved supplier is active, and only an active supplier may submit orders.",
+        "statements": [],
+        "messages": []
+      },
+      "rel.supplier-suspend.affects.order-submit": {
+        "summary": "A suspended supplier can no longer submit orders.",
+        "statements": [],
+        "messages": []
+      }
+    }
+  }
+}

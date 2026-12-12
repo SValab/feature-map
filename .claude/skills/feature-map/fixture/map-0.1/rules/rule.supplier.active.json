@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.1",
+  "id": "rule.supplier.active",
+  "kind": "rule",
+  "name": "Supplier must be active",
+  "statement": "Only a supplier whose status is active may submit orders or be suspended.",
+  "conditions": [
+    "The supplier status is active"
+  ],
+  "outcomes": [
+    "Otherwise the action is refused"
+  ],
+  "enforcement": "server",
+  "intended": {
+    "status": "unknown"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

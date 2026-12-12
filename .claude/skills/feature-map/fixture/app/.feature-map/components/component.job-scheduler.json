@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.2",
+  "id": "component.job-scheduler",
+  "kind": "component",
+  "type": "external",
+  "name": "Job scheduler",
+  "summary": "Starts the order expiry job.",
+  "uses": [
+    {
+      "to": "component.order-expiry",
+      "how": "Starts the job"
+    }
+  ],
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred",
+    "limitations": [
+      "The scheduler is not in this repository, so what it is and how often it starts the job were not found."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": "0.2",
+  "id": "rule.order.approval-threshold",
+  "kind": "rule",
+  "name": "Large orders need approval",
+  "statement": "An order whose total is above the approval threshold waits for approval instead of being submitted.",
+  "parameters": [
+    {
+      "name": "Approval threshold",
+      "value": 10000,
+      "unit": "currency units"
+    }
+  ],
+  "outcomes": [
+    "Above the threshold: the order waits for approval",
+    "At or below the threshold: the order is submitted"
+  ],
+  "enforcement": "server",
+  "exceptions": [
+    "An order of exactly the threshold amount is submitted without approval."
+  ],
+  "intended": {
+    "status": "stated",
+    "statement": "Orders of 10 000 or more need approval by a procurement manager."
+  },
+  "discrepancy": {
+    "status": "suspected",
+    "description": "The software submits an order of exactly 10 000 without approval. The procurement policy says 10 000 or more needs approval.",
+    "security": false
+  },
+  "severity": "medium",
+  "impact": "An order of exactly 10 000 reaches the supplier without a procurement manager's approval. Few orders hit the threshold exactly.",
+  "recommendation": "Ask the procurement manager whether the policy or the software is right, then change the other to match.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

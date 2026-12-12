@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rule.schema.json",
+  "title": "Business rule: a constraint, condition, calculation, or decision that governs behaviour",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name", "statement"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^rule\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "rule" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "statement": {
+      "description": "Implemented behaviour: what the software appears to do, in business language.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "preconditions": { "$ref": "common.schema.json#/$defs/texts" },
+    "conditions": { "$ref": "common.schema.json#/$defs/texts" },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "value": {},
+          "setting": { "description": "Where the value is configured when the source does not fix it, such as a database setting.", "type": "string", "minLength": 1 },
+          "set_by": { "$ref": "common.schema.json#/$defs/set_by" },
+          "unit": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "outcomes": { "$ref": "common.schema.json#/$defs/texts" },
+    "enforcement": {
+      "description": "display: the product only hides or disables a control, and a direct request is not refused. server: the product refuses the request. both: it does both. not_applicable: the rule is a calculation or an effect, not a limit on a request.",
+      "enum": ["display", "server", "both", "not_applicable", "unknown"]
+    },
+    "exceptions": { "$ref": "common.schema.json#/$defs/texts" },
+    "intended": {
+      "description": "Intended behaviour: what authorized stakeholders say should happen.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["unknown", "stated", "approved"] },
+        "statement": { "$ref": "common.schema.json#/$defs/text" }
+      }
+    },
+    "discrepancy": {
+      "description": "Records a disagreement between the implemented statement and the intended statement. Both statements stay.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["none", "suspected", "confirmed", "resolved"] },
+        "description": { "$ref": "common.schema.json#/$defs/text" },
+        "security": { "$ref": "common.schema.json#/$defs/security" }
+      }
+    },
+    "severity": { "$ref": "common.schema.json#/$defs/severity" },
+    "impact": { "$ref": "common.schema.json#/$defs/impact" },
+    "recommendation": { "$ref": "common.schema.json#/$defs/recommendation" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

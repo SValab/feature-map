@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence.schema.json",
+  "title": "Evidence: one observation that supports one or more claims. Written once and never edited; a later record supersedes it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "type", "claims", "method", "observed_at"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^ev\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "evidence" },
+    "type": {
+      "enum": [
+        "source_trace", "existing_test", "executed_test", "browser_observation", "api_response",
+        "database_observation", "runtime_execution", "documentation", "git_history", "stakeholder_confirmation"
+      ]
+    },
+    "repository": { "description": "The origin URL of the repository observed, when it is not the repository the map belongs to.", "type": ["string", "null"], "minLength": 1 },
+    "commit": { "$ref": "common.schema.json#/$defs/commit" },
+    "sources": {
+      "description": "Every part of the source the observation rests on. Sync marks the evidence stale when a change touches any of them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": { "description": "A file or folder, relative to the repository root, with forward slashes.", "type": "string", "pattern": "^[^\\\\]+$" },
+          "symbol": { "description": "A procedure, function, constant, or setting name that appears inside the lines.", "type": "string", "minLength": 1 },
+          "lines": { "description": "One range, numbered as at the evidence commit. Cite a second range of the same file as a second source.", "type": "string", "pattern": "^\\d+(-\\d+)?$" }
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/text" },
+        "command": { "type": "string" },
+        "result": { "enum": ["passed", "failed", "skipped", "not_run"] }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment"],
+      "properties": {
+        "environment": { "$ref": "common.schema.json#/$defs/text" },
+        "conditions": { "type": "string" }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record", "claim"],
+        "properties": {
+          "record": { "$ref": "common.schema.json#/$defs/ref" },
+          "claim": { "$ref": "common.schema.json#/$defs/text" },
+          "aspect": { "enum": ["implemented", "intended", "classification"] },
+          "rests_on": { "description": "The sources this claim rests on, each named by its symbol, by path:symbol when two sources share the symbol, or by its path when the source has no symbol. Sync flags the claim's record only when one of those sources changes. Without it, or when it is empty, the claim rests on every source.", "type": "array","items": { "type": "string", "minLength": 1 } },
+          "absence": { "description": "True when the claim says something is missing, such as a check the code does not make.", "type": "boolean" },
+          "assumption": { "description": "What the claim takes for granted without reading it, or infers from a source that does not state it, such as which file a template named in code comes from. fmap coverage lists it among the limitations of the claimed record.", "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "method": { "$ref": "common.schema.json#/$defs/text" },
+    "observed": { "description": "What was actually seen, as opposed to what was expected.", "$ref": "common.schema.json#/$defs/text" },
+    "observed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "artifacts": { "description": "Paths or URLs of what the observation produced: recordings, traces, screenshots, logs, query output.", "$ref": "common.schema.json#/$defs/texts" },
+    "limitations": { "$ref": "common.schema.json#/$defs/texts" },
+    "contradicts": { "$ref": "common.schema.json#/$defs/refs" },
+    "supersedes": {
+      "description": "The id of the earlier evidence record this one replaces, or a list of ids when it replaces several.",
+      "type": ["string", "array"],
+      "pattern": "^[a-z]+\\.[a-z0-9]+([.-][a-z0-9]+)*$",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/ref" }
+    }
+  }
+}

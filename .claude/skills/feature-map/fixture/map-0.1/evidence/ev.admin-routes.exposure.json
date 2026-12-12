@@ -1,0 +1,20 @@
+{
+  "schema_version": "0.1",
+  "id": "ev.admin-routes.exposure",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/admin/routes.js"
+    }
+  ],
+  "claims": [
+    {
+      "record": "module.administration-portal",
+      "claim": "The portal offers supplier approval and suspension, to the admin role only."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z"
+}
