@@ -1,5 +1,5 @@
 'use strict';
-// ponytail: reads text, not a syntax tree, so a decision in a form LANGUAGES does not list goes unseen. Add a parser when those matter.
+// ponytail: reads text, not a syntax tree, so a decision in a form LANGUAGES does not list goes unseen, and so does a function with no name that is not passed to a call, such as one returned or held in an array. Add a parser when those matter.
 
 const fs = require('fs');
 const path = require('path');
@@ -119,13 +119,14 @@ function hideScript(text) {
 const hide = (text, language) => (language === 'js' ? hideScript(text) : text.replace(LANGUAGES[language].hide, (m, ...rest) => (rest.at(-1).note === undefined ? quoted(m) : blank(m))));
 
 function only(text, pieces, language) {
+  const gap = (from, to) => (to > from ? `${SEPARATOR}${blank(text.slice(from + 1, to))}` : '');
   let out = '';
   let at = 0;
   for (const [from, to] of pieces) {
-    out += `${blank(text.slice(at, from)).slice(0, -1)}${from > at ? SEPARATOR : ''}${hide(text.slice(from, to), language)}`;
+    out += `${gap(at, from)}${hide(text.slice(from, to), language)}`;
     at = to;
   }
-  return out + (at < text.length ? `${SEPARATOR}${blank(text.slice(at + 1))}` : '');
+  return out + gap(at, text.length);
 }
 
 const SERVER = { vb: /<%[=@]?(?<code>[\s\S]*?)(?:%>|$)/dg, php: /<\?(?:php\b|=)?(?<code>[\s\S]*?)(?:\?>|$)/dgi };
@@ -145,35 +146,69 @@ function layers(text, file) {
 const CONTINUES = /[ \t]_\s*$|\\\s*$|(?:&&|\|\||\s\?)\s*$/;
 const CONTINUED = /\s*(?:&&|\|\||[?:]\s|(?:and|or)\b)/iy;
 
+const NEAR = 200;
+const VALUE = /(?:[(,[:?]|&&|\|\||\s=|\b(?:return|is|not|with)|\bnew\s+[\w.<>,?[\]\s]*(?:\([^()]*\))?)\s*$/;
+const TAG_TEXT = /(?:^|[^\s=-])>[^<>(){}[\]]*$/;
+const opensValue = (before) => VALUE.test(before) && !TAG_TEXT.test(before);
+
+function without(code, from, to, holes) {
+  let out = '';
+  let at = from;
+  for (const [a, b] of holes) {
+    out += code.slice(at, a) + blank(code.slice(a, b));
+    at = b;
+  }
+  return out + code.slice(at, to);
+}
+
 function statements(code, language) {
   const { blocks } = LANGUAGES[language];
   const out = [];
   const open = [];
   let from = 0;
+  let holes = [];
   let line = 0;
+  const brace = () => open.findLast((o) => o.block || o.around) || {};
+  const joined = () => open.length > 0 && !open.at(-1).block;
   const cut = (to, skip = 1) => {
     const start = from + code.slice(from, to).match(/^[\s,)\]\0]*/)[0].length;
-    if (start < to) out.push({ from: start, to, inside: (open.findLast((o) => o.block) || {}).head });
+    if (start < to) out.push({ from: start, to, text: without(code, start, to, holes), inside: brace().head });
     from = to + skip;
+    holes = [];
   };
-  const joined = () => open.length > 0 && !open.at(-1).block;
+  const closeValue = (to) => {
+    const { around } = open.pop();
+    if (!around) return;
+    cut(to);
+    ({ from, holes } = around);
+    holes.push([around.at, to]);
+  };
+  const end = (to) => {
+    while (joined()) closeValue(to);
+    cut(to);
+  };
   for (let i = 0; i < code.length; i++) {
     const c = code[i];
     if (c === '(' || c === '[' || (c === '{' && !blocks)) open.push({});
+    else if (c === '{' && joined() && language !== 'other' && opensValue(code.slice(Math.max(from, i - NEAR), i))) {
+      open.push({ around: { from, holes, at: i + 1 } });
+      from = i + 1;
+      holes = [];
+    } else if (c === '}' && brace().around) {
+      while (open.at(-1) !== brace()) open.pop();
+      closeValue(i);
+    } else if (c === ',' && (open.at(-1) || {}).around) cut(i);
     else if (c === ')' || c === ']' || (c === '}' && !blocks)) {
-      if (joined()) open.pop();
+      if (joined() && !open.at(-1).around) open.pop();
     } else if (c === '{') {
       const head = code.slice(from, i).trim();
       cut(i);
       open.push({ block: true, head });
     } else if (c === '}') {
-      cut(i);
-      while (joined()) open.pop();
+      end(i);
       open.pop();
-    } else if (c === SEPARATOR) {
-      cut(i);
-      while (joined()) open.pop();
-    } else if (c === ';' || (c === ':' && language === 'vb' && code[i + 1] !== '=')) {
+    } else if (c === SEPARATOR) end(i);
+    else if (c === ';' || (c === ':' && language === 'vb' && code[i + 1] !== '=')) {
       if (!joined()) cut(i);
     } else if (c === '\n') {
       CONTINUED.lastIndex = i;
@@ -182,8 +217,8 @@ function statements(code, language) {
       line = i + 1;
     }
   }
-  cut(code.length);
-  return out;
+  do end(code.length); while (open.pop());
+  return out.sort((a, b) => a.from - b.from);
 }
 
 function afterClosing(code, at) {
@@ -210,23 +245,26 @@ function hasItsElse(code, at) {
 const LOOP = /^(?:for|foreach|while)\s*(?:await\s*)?(?=\()/;
 const HEADERS = { vb: /^select\s+case\b/i };
 const JSX = /&&\s*\(?\s*<[\w>]/;
-const WITHIN = /\biif\s*\(|\bcase\s+(?:\S+\s+)?when\b/i;
+const CASE = /\bcase\s+(?:\S+\s+)?when\b/i;
+const IIF = /\biif\s*\(/gi;
 
-function testsOf(code, { from, to, inside }, language) {
+function testsOf(code, { from, text: whole, inside }, language) {
   const { heads: head, blocks } = LANGUAGES[language];
-  let text = code.slice(from, to);
+  let text = whole;
   if ((HEADERS[language] || /^switch\b/).test(text)) return null;
   const loop = blocks && text.match(LOOP);
   if (loop) text = text.slice(afterClosing(text, loop[0].length)).trimStart();
+  const marks = [...whole.matchAll(/\s\?\s/g)].filter((m) => hasItsElse(code, from + m.index + 1));
+  const ternaries = marks.length + arr(text.match(IIF)).length;
+  const beforeThen = text.split(/\bthen\b/i)[0];
   if (head.test(text) || (/^default\s*:/.test(text) && /^switch\b/.test(inside || ''))) {
     const bracket = text.search(/\(/);
-    if (blocks && /^(?:else\s*)?if\s*\(/i.test(text)) return text.slice(bracket, afterClosing(text, bracket));
-    return text.split(/\bthen\b/i)[0];
+    return { tests: blocks && /^(?:else\s*)?if\s*\(/i.test(text) ? text.slice(bracket, afterClosing(text, bracket)) : beforeThen, branches: 1 + ternaries };
   }
-  if (WITHIN.test(text)) return text.split(/\bthen\b/i)[0];
-  for (const m of code.slice(from, to).matchAll(/\s\?\s/g)) if (hasItsElse(code, from + m.index + 1)) return code.slice(from, from + m.index);
+  if (CASE.test(text)) return { tests: beforeThen, branches: 1 + ternaries };
+  if (ternaries) return { tests: marks.length ? whole.slice(0, marks[0].index) : beforeThen, branches: ternaries };
   const jsx = language === 'js' && text.match(JSX);
-  return jsx ? text.slice(0, jsx.index) : null;
+  return jsx ? { tests: text.slice(0, jsx.index), branches: 1 } : null;
 }
 
 const JOINS = /&&|\|\|/g;
@@ -258,7 +296,7 @@ function arrowEnd(code, at) {
     } else if (depth === 0 && (code[i] === ';' || code[i] === ',')) return i;
     else if (code[i] === '\n') {
       carriesOn.lastIndex = i;
-      if (depth === 0 && !CONTINUES.test(code.slice(line, i)) && !carriesOn.test(code)) return i;
+      if (depth === 0 && !CONTINUES.test(code.slice(line, i)) && !/=>\s*$/.test(code.slice(line, i)) && !carriesOn.test(code)) return i;
       line = i + 1;
     }
   }
@@ -268,11 +306,15 @@ function arrowEnd(code, at) {
 function bodyEnd(code, at, { block, arrow }) {
   const follows = /\s*(?:\{|=>|:|throws\b|where\b)/y;
   follows.lastIndex = at;
-  if (!follows.test(code)) return null;
+  const [ahead] = follows.exec(code) || [];
+  if (!ahead) return null;
   for (let i = at; i < code.length; i++) {
-    if (code.startsWith('=>', i)) return arrow ? arrowEnd(code, i + 2) : null;
-    const typeLiteral = code[i] === '{' && /[:<|&,]\s*$/.test(code.slice(at, i));
-    if (code[i] === '(' || typeLiteral) i = afterClosing(code, i) - 1;
+    const returnsFunction = code.startsWith('=>', i);
+    if (returnsFunction && arrow) return arrowEnd(code, i + 2);
+    if (returnsFunction && !ahead.endsWith(':')) return null;
+    const typeLiteral = code[i] === '{' && /(?:[:<|&,]|=>)\s*$/.test(code.slice(at, i));
+    if (returnsFunction) i++;
+    else if (code[i] === '(' || typeLiteral) i = afterClosing(code, i) - 1;
     else if (code[i] === '{') return block ? afterClosing(code, i) : null;
     else if (';=})'.includes(code[i])) return null;
   }
@@ -284,8 +326,30 @@ const NOT_A_NAME = /^(?:if|for|foreach|while|switch|catch|function|using|lock|fi
 const NOT_A_DECLARATION = /\b(?:return|new|await|throw|else|case|typeof|delete|yield|in|of)\b/;
 const ASSIGNED = /^[ \t\0]*(?:(?:export|default|const|let|var|static|public|private|protected|readonly|override|declare)[ \t]+)*(?:[\w$]+\.)*([\w$#]+)[ \t]*(?::[^=\n]{0,300})?[=:]\s*(?:async\b[ \t]*)?(function\b|(?:<[^()\n]{0,200}>)?\(|[\w$]+[ \t]*=>)/gm;
 
-function inBraces(code, language) {
+const CALLEE = /(\.?[\w$]+)\s*(?:<[^()]*>)?$/;
+const FUNCTION = /\s*(?:async\b\s*)?(?:(?<word>function\b[^(]*)?\(|[\w$]+\s*=>)/y;
+
+function passedToCalls(code, language) {
   const found = [];
+  const open = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if ('([{'.includes(c)) open.push(c === '(' && (code.slice(Math.max(0, i - NEAR), i).match(CALLEE) || [])[1]);
+    else if (')]}'.includes(c)) open.pop();
+    const name = open.at(-1);
+    if (!'(,'.includes(c) || !name || NOT_A_NAME.test(name)) continue;
+    FUNCTION.lastIndex = i + 1;
+    const m = FUNCTION.exec(code);
+    if (!m || (language === 'php' && !m.groups.word)) continue;
+    const at = m.index + m[0].length;
+    const to = m[0].endsWith('=>') ? arrowEnd(code, at) : bodyEnd(code, afterClosing(code, at - 1), m.groups.word ? { block: true } : { arrow: true });
+    if (to !== null) found.push({ name: name.replace('.', ''), from: m.index + m[0].search(/\S/), to, passed: true });
+  }
+  return found;
+}
+
+function inBraces(code, language) {
+  const found = passedToCalls(code, language);
   const add = (name, from, to) => to !== null && found.push({ name, from, to });
   for (const m of code.matchAll(METHOD)) {
     const [whole, before, name] = m;
@@ -351,7 +415,7 @@ const scan = remembered((text, file) => {
     language,
     code,
     statements: statements(code, language).map((s) => ({ ...s, line: lineAt(starts, s.from), said: () => said(text.slice(s.from, s.to)) })),
-    procedures: (PROCEDURES[language] || (() => []))(code, language).map((p) => ({ name: p.name, from: lineAt(starts, p.from), to: lineAt(starts, p.to - 1) })),
+    procedures: (PROCEDURES[language] || (() => []))(code, language).map((p) => ({ ...p, from: lineAt(starts, p.from), to: lineAt(starts, p.to - 1) })),
   }));
 });
 
@@ -359,10 +423,11 @@ const decisions = remembered((text, file) => {
   const found = new Map();
   for (const { language, code, statements: list } of scan(text, file)) {
     for (const s of list) {
-      const tests = testsOf(code, s, language);
-      if (tests === null) continue;
-      const conditions = 1 + arr(tests.match(language === 'js' || language === 'c' ? JOINS : WORD_JOINS)).length;
-      if (!found.has(s.line) || found.get(s.line).conditions < conditions) found.set(s.line, { line: s.line, text: s.said(), conditions });
+      const decided = testsOf(code, s, language);
+      if (!decided) continue;
+      const conditions = decided.branches + arr(decided.tests.match(language === 'js' || language === 'c' ? JOINS : WORD_JOINS)).length;
+      const before = found.get(s.line);
+      found.set(s.line, { line: s.line, text: before ? `${before.text} / ${s.said()}` : s.said(), conditions: conditions + (before ? before.conditions : 0) });
     }
   }
   return [...found.values()].sort((a, b) => a.line - b.line);
@@ -385,13 +450,14 @@ function isCall(language, before, name, after, owners) {
 const calls = remembered((text, file) => {
   const decided = decisions(text, file);
   const found = new Map();
-  for (const { language, code, statements: list, procedures: declared } of scan(text, file)) {
+  for (const { language, code, statements: list, procedures: all } of scan(text, file)) {
+    const declared = all.filter((p) => !p.passed);
     const fold = (s) => (FOLDED.includes(language) ? s.toLowerCase() : s);
     const deciding = new Map(declared.filter((p) => decided.some((d) => holds(p, d.line))).map((p) => [fold(p.name), p.name]));
     if (!deciding.size) continue;
     const owners = new Set(['this', '$this', 'self', 'me', 'static', 'base', ...[...code.matchAll(/\bclass\s+(\w+)/gi)].map((m) => m[1].toLowerCase())]);
     for (const s of list) {
-      const statement = code.slice(s.from, s.to);
+      const statement = s.text;
       for (const m of statement.matchAll(/[\w$#]+/g)) {
         const call = deciding.get(fold(m[0]));
         if (!call || declared.some((p) => p.name === call && p.from === s.line)) continue;
@@ -458,7 +524,7 @@ function scopeOf(source, declared) {
   const outer = outermost(declared);
   const touched = (r) => outer.filter((p) => p.from <= r.to && p.to >= r.from);
   if (source.lines) return [range(source.lines), ...touched(range(source.lines))];
-  const named = declared.filter((p) => source.symbol && p.name.toLowerCase() === source.symbol.toLowerCase());
+  const named = declared.filter((p) => !p.passed && source.symbol && p.name.toLowerCase() === source.symbol.toLowerCase());
   return named.length ? named.flatMap(touched) : [{ from: 1, to: Infinity }];
 }
 
@@ -492,7 +558,7 @@ function survey(map, records) {
     const declared = procedures(text, file.path);
     const outer = outermost(declared);
     const lines = new Map(decisions(text, file.path).map((d) => [d.line, d]));
-    for (const c of calls(text, file.path)) if (!declared.some((p) => p.name === c.call && within(all, p.from))) lines.set(c.line, { ...c, ...lines.get(c.line) });
+    for (const c of calls(text, file.path)) if (!declared.some((p) => !p.passed && p.name === c.call && within(all, p.from))) lines.set(c.line, { ...c, ...lines.get(c.line) });
     return [...lines.values()].filter((l) => within(all, l.line)).sort((a, b) => a.line - b.line).map((l) => ({
       ...file,
       ...l,

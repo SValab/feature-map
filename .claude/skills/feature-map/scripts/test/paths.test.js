@@ -20,6 +20,13 @@ test('a decision line gives its line, the whole statement it starts, and the num
   ), 'Project.cls'), [{ line: 2, text: 'If sFee <> sCurFee Or sC1 <> sCurC1 Then', conditions: 2 }]);
 });
 
+test('two decisions on one line make one entry that shows both statements and adds up their conditions', () => {
+  assert.deepStrictEqual(
+    decisions('<%If Request("late") = "1" Then%>Late<%End If%> <%If IsBlocked(u) And HasDebt(u) Then%>Blocked<%End If%>', 'a.asp'),
+    [{ line: 1, text: 'If Request("late") = "1" Then / If IsBlocked(u) And HasDebt(u) Then', conditions: 3 }],
+  );
+});
+
 test('the scanner finds each decision of a language and nothing else', () => {
   const rows = [
     ['VB branches, cases, and error handlers', 'a.cls', source(
@@ -59,7 +66,7 @@ test('the scanner finds each decision of a language and nothing else', () => {
       '</script>',
       '<% select case kind',
       '   case "A" %>',
-    ), [[2, 2], [4, 1], [6, 2], [7, 1], [10, 1]]],
+    ), [[2, 3], [4, 1], [6, 2], [7, 1], [10, 1]]],
     ['JavaScript branches', 'a.js', source(
       'if (a && b) c = d || e;',
       'else if (f) {',
@@ -72,7 +79,7 @@ test('the scanner finds each decision of a language and nothing else', () => {
       'for (const x of y) if (x) z();',
       'const options = { default: 3, when: 4 };',
       'while (a && b) { if (c) break; }',
-    ), [[1, 2], [2, 1], [3, 1], [5, 1], [6, 1], [8, 1], [9, 1], [11, 1]]],
+    ), [[1, 2], [2, 1], [3, 2], [5, 1], [6, 1], [8, 1], [9, 1], [11, 1]]],
     ['JavaScript statements over several lines', 'a.ts', source(
       'if (',
       '  a &&',
@@ -90,6 +97,12 @@ test('the scanner finds each decision of a language and nothing else', () => {
       '  : 2;',
       'const i: { j?: string } = k?.l ?? m;',
     ), [[1, 3], [7, 1], [9, 1], [12, 1]]],
+    ['ternaries, each one more condition', 'a.js', source(
+      'const a = b ? 1 : c ? 2 : 3;',
+      'if (d && e) return f ? 1 : 2;',
+      'const g = h && i ? 1 : 2;',
+    ), [[1, 2], [2, 3], [3, 2]]],
+    ['VB ternaries, each one more condition', 'a.bas', source('x = IIf(a, 1, IIf(b, 2, 3))', 'If a Or b Then x = IIf(c, 1, 2)'), [[1, 2], [2, 3]]],
     ['JavaScript text that only looks like code', 'a.js', source(
       '// if (a) b();',
       '/* if (a) {',
@@ -118,13 +131,35 @@ test('the scanner finds each decision of a language and nothing else', () => {
       ');',
       'const f = g && (h || i);',
     ), [[4, 2], [7, 1], [8, 1], [9, 1]]],
+    ['JSX, each expression on its own line whatever text comes before it', 'a.tsx', source(
+      'return (',
+      '  <p className={a ? 1 : 2}>',
+      '    Late: {b ? 1 : 2}, {c',
+      '      && <b>late</b>}',
+      '  </p>',
+      ');',
+    ), [[2, 1], [3, 2]]],
+    ['a brace inside an open bracket, which does not end the statement around it', 'a.ts', source(
+      'const late = isLate({ a }) ? 1 : 2;',
+      'if (blocked({ a }, [{ b }]) || c) d();',
+      'save({',
+      '  status: e ? 1 : 2,',
+      '  run() { if (f) g(); },',
+      '  then: () => {',
+      '    if (h) i();',
+      '  },',
+      '}, function () {',
+      '  if (j) k();',
+      '});',
+    ), [[1, 1], [2, 2], [4, 1], [5, 1], [7, 1], [10, 1]]],
     ['C#', 'a.cs', source(
       '#if DEBUG',
       'string p = @"C:\\"; char q = \'"\';',
       'if (a || b) c();',
       'catch (IOException e) when (d) {',
       'var f = g ? 1 : 2;',
-    ), [[3, 2], [4, 1], [5, 1]]],
+      'if (Late(new Order { Total = 1 }) || h) i();',
+    ), [[3, 2], [4, 1], [5, 1], [6, 2]]],
     ['PHP', 'a.php', source(
       "<p>If you can't</p>",
       '<?php if ($a and $b): ?>',
@@ -221,6 +256,31 @@ test('the scanner gives the name and the whole extent of each procedure a file d
       '}',
       'const limit = max(a, b);',
     ), [['load', 1, 5], ['inner', 2, 4], ['save', 6, 10], ['short', 11, 11], ['old', 12, 13], ['submit', 15, 17], ['total', 18, 19]]],
+    ['functions returned, passed to a call, and curried', 'a.ts', source(
+      'export function poller(store, dev): () => Promise<void> {',
+      '  return async () => {',
+      '    if (store.closed) return;',
+      '  };',
+      '}',
+      'export const POST = auth(async (req) => {',
+      '  if (!req.ok) return deny();',
+      '});',
+      "app.get('/orders', limit(5), function (req, res) {",
+      '  res.end();',
+      '});',
+      'const log = (store) =>',
+      '  (next) =>',
+      '    (action) => {',
+      '      next(action);',
+      '    };',
+      'orders.filter((o) => o.late).catch(() => {});',
+    ), [['poller', 1, 5], ['auth', 6, 8], ['get', 9, 11], ['log', 12, 16], ['filter', 17, 17], ['catch', 17, 17]]],
+    ['C# functions passed to a call', 'a.cs', source(
+      'app.MapPost("/orders", async (Order o) =>',
+      '{',
+      '  if (o.Late) return Refuse();',
+      '});',
+    ), [['MapPost', 1, 4]]],
     ['C#', 'a.cs', source(
       'public class Orders',
       '{',
@@ -273,6 +333,7 @@ test('a call line names the procedure of the same file it calls, when that proce
       'const Panel = (a) => a ? 1 : 2;',
       'const page = () => <Panel />;',
     ), [[5, 'refuse'], [5, 'check'], [9, 'Panel']]],
+    ['a function passed to a call, which no other call to that name reaches', 'a.js', source('on(() => { if (a) b(); });', 'on(c);'), []],
     ['SQL', 'a.sql', source('CREATE PROC outer_one AS', 'EXEC dbo.inner_one 1', 'GO', 'CREATE PROC inner_one AS', 'IF 1 = 1 PRINT 1'), [[2, 'inner_one']]],
   ];
   assert.deepStrictEqual(
