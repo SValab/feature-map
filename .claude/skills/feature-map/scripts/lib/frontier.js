@@ -4,7 +4,8 @@ const crypto = require('crypto');
 const store = require('./store');
 const schema = require('./schema');
 const { gaps, covers } = require('./gaps');
-const { tracedFeature, entriesNaming, refuseNamed, refuseUntraced } = require('./completion');
+const { recordsOf } = require('./paths');
+const { tracedFeature, wordsOf, pathsLeft, entriesNaming, refuseNamed, refuseUntraced } = require('./completion');
 const { SCHEMA_VERSION, Stop, arr, of, put, now } = store;
 
 const ORDER = ['queued', 'scoped', 'tracing', 'verifying', 'reconciled', 'complete'];
@@ -189,6 +190,7 @@ function setTask(map, id, o) {
     if (to === 'queued') {
       task.run = null;
       delete task.claimed_at;
+      delete task.verdicts;
     }
   }
   task.completed_steps = [...arr(task.completed_steps), ...arr(o.done)];
@@ -222,7 +224,7 @@ function finishTask(map, id, o) {
   refuseNamed(map, id);
   const empty = untraced(map);
   if (empty.length) throw new Stop(`These features have an empty manual page, and no open task traces them: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
-  const warnings = refuseUntraced(map, rec.data, o);
+  const warnings = [...refuseUntraced(map, rec.data, o), ...pathsLeft(map, rec.data)];
   const task = {
     ...rec.data,
     state: 'complete',
@@ -244,6 +246,9 @@ function giveVerdict(map, id, record, verdict, note) {
   const rec = map.byId.get(id);
   if (!rec || rec.kind !== 'exploration-task') throw new Stop(`No task has the id "${id}".`);
   if (!map.byId.has(record)) throw new Stop(`No record has the id "${record}".`);
+  const feature = tracedFeature(map, rec.data);
+  if (!feature) throw new Stop(`${id} does not trace a feature, and only such a task takes verdicts.`);
+  if (!recordsOf(map, feature.id).includes(record)) throw new Stop(`${record} is not ${feature.id}, or one of its workflows, rules, or outcomes, so a verdict on it says nothing about this trace.`);
   if (!VERDICTS.includes(verdict)) throw new Stop('A verdict is holds, corrected, or doubtful.');
   if (typeof note !== 'string' || !note.trim()) throw new Stop('--note says the case tried, and the code that settles it.');
   const { target } = rec.data;
@@ -251,7 +256,7 @@ function giveVerdict(map, id, record, verdict, note) {
   if (verdict === 'doubtful' && !tasks(map).some((t) => t.state !== 'complete' && SETTLES.includes(t.work) && settling.includes(t.target))) {
     throw new Stop(`A doubtful verdict needs an open task that will settle it. Run fmap task add --target ${record} --work <review, verify, or reinvestigate> --objective "<the doubt>", then give the verdict again.`);
   }
-  put(map, 'exploration-task', { ...rec.data, verdicts: [...arr(rec.data.verdicts).filter((v) => v.record !== record), { record, verdict, note, read_at: now() }], updated_at: now() });
+  put(map, 'exploration-task', { ...rec.data, verdicts: [...arr(rec.data.verdicts).filter((v) => v.record !== record), { record, verdict, note, words: wordsOf(map, record), read_at: now() }], updated_at: now() });
 }
 
 // Completes an open task whose work was done outside a run, such as while answering a question.

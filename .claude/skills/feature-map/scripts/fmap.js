@@ -22,6 +22,16 @@ const worksWith = require('./lib/works-with');
 const { Stop } = frontier;
 const { andList, cut, plural } = require('./lib/prose');
 
+const QUEUE_ANOTHER = () => 'fmap task add --target <record id> --work <work> --objective "<what to do>", which queues another task';
+const TASK_COMMANDS = {
+  state: (id) => `fmap task set ${id} --state <state>`,
+  work: QUEUE_ANOTHER,
+  target: QUEUE_ANOTHER,
+  claimed_at: () => 'fmap task next, which claims a task',
+  verdicts: (id) => `fmap task verdict ${id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>"`,
+  no_second_reader: (id) => `fmap task done ${id} --no-second-reader "<why>"`,
+  no_paths: (id) => `fmap task done ${id} --no-paths "<why>"`,
+};
 const LEVEL_PLURALS = { task: 'tasks', area: 'areas' };
 
 // Names the files where this copy of the skill differs from the feature-map repo beside the map's repo, or beside
@@ -148,7 +158,8 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
   task verdict <task id> <record id> <holds|corrected|doubtful> --note <text>
                                                   Keep what a second reader found on a record of a trace task. --note
                                                   says the case tried, and the code that settles it. A new verdict on
-                                                  a record replaces the one before it
+                                                  a record replaces the one before it. A verdict stops counting when
+                                                  the words of the record change, and when the task goes back to queued
   task set <id> [--state <s>] [--done <step>]... [--remaining <item>]... [--no-remaining]
            [--evidence <id or a,b>]... [--stop-reason <text>] [--note <text>]
                                                   --note adds dated words to the task and leaves its objective
@@ -714,6 +725,9 @@ const commands = {
     const pairs = [];
     for (let i = 0; i < rest.length; i += 2) pairs.push([rest[i], rest[i + 1]]);
     if (pairs.length > 1 && (opt.add || opt.remove)) throw new Stop('--add and --remove change one field. Among other fields, end a list field with + to add an item, or with - to take out the item that the start of its text names, as in fmap set <id> outcomes- "<start of old text>" outcomes+ "<new text>".');
+    for (const root of rec.kind === 'exploration-task' ? pairs.map(([field]) => field.replace(/[+-]$/, '').split('.')[0]) : []) {
+      if (TASK_COMMANDS[root]) throw new Stop(`fmap set does not change the ${root} of a task. Use ${TASK_COMMANDS[root](id)}.`);
+    }
     // Evidence from a complete task is a fixed observation. Only a claim may be added or reworded.
     const done = rec.kind === 'evidence' && map.records.find((t) => t.kind === 'exploration-task' && t.data.state === 'complete' && arr(t.data.evidence).includes(id));
     if (done) {

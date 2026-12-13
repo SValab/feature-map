@@ -193,6 +193,26 @@ test('fmap commands take turns on one map, wait out a scanner that holds a file 
   assert.match(fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture').out, /Ended run 1: 0 tasks claimed\.\nStarted run 2/);
 });
 
+test('fmap set refuses each field of a task that another command changes, and names that command', () => {
+  const dir = copy();
+  const file = '.feature-map/exploration/tasks/task.f0f23454.json';
+  const before = read(dir, file);
+  const queue = 'fmap task add --target <record id> --work <work> --objective "<what to do>", which queues another task';
+  const rows = [
+    ['state', 'complete', 'fmap task set task.f0f23454 --state <state>'],
+    ['work', 'discover', queue],
+    ['target', 'feat.order.submit', queue],
+    ['claimed_at', 'now', 'fmap task next, which claims a task'],
+    ['verdicts+', '{}', 'fmap task verdict task.f0f23454 <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>"'],
+    ['verdicts.0.record', 'x', 'fmap task verdict task.f0f23454 <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>"'],
+    ['no_second_reader', 'x', 'fmap task done task.f0f23454 --no-second-reader "<why>"'],
+    ['no_paths', 'x', 'fmap task done task.f0f23454 --no-paths "<why>"'],
+  ];
+  assert.deepStrictEqual(rows.map(([field, value]) => [field, fmap(dir, 'set', 'task.f0f23454', 'objective', 'New words', field, value).out]), rows.map(([field, , command]) => [field, `fmap set does not change the ${field.match(/^\w+/)[0]} of a task. Use ${command}.\n`]));
+  assert.deepStrictEqual(read(dir, file), before);
+  assert.strictEqual(fmap(dir, 'set', 'task.f0f23454', 'objective', 'New words').code, 0);
+});
+
 test('task done validates, completes, and checkpoints in one call', () => {
   const dir = copy();
   fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture', '--budget', '2');

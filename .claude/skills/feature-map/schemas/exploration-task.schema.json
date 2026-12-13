@@ -54,6 +54,7 @@
           "record": { "$ref": "common.schema.json#/$defs/ref" },
           "verdict": { "enum": ["holds", "corrected", "doubtful"] },
           "note": { "description": "The case tried, and the code that settles it.", "$ref": "common.schema.json#/$defs/text" },
+          "words": { "description": "A hash of the words the reader judged. The verdict stops counting when the record no longer matches it.", "$ref": "common.schema.json#/$defs/text" },
           "read_at": { "$ref": "common.schema.json#/$defs/timestamp" }
         }
       }

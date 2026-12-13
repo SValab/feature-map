@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
-const { Stop, arr, kindOf, live, restsOn } = require('./store');
+const { Stop, arr, dataOf, kindOf, live, of, restsOn } = require('./store');
+const { stableHash } = require('./hash');
 const { liveEvidence, resolve } = require('./graph');
 const { cited, decisions, leftOut, range, recordsOf, survey, traces, unchecked } = require('./paths');
 const { plural, cut } = require('./prose');
@@ -10,6 +11,25 @@ const SHOWN = 40;
 function tracedFeature(map, task) {
   const rec = task.work === 'trace' ? resolve(map, task.target) : null;
   return rec && rec.kind === 'feature' && live(rec.data) ? rec.data : null;
+}
+
+function wordsOf(map, id) {
+  const { knowledge, provenance, diagram, not_seen_working, lifecycle, classification, ...words } = dataOf(map, id);
+  return stableHash(words);
+}
+
+const savedAt = (map, id) => fs.statSync(map.byId.get(id).file).mtimeMs;
+
+function pathsLeft(map, task) {
+  if (tracedFeature(map, task) || !task.claimed_at) return [];
+  const saved = new Set(liveEvidence(map).filter((e) => savedAt(map, e.id) >= Date.parse(task.claimed_at)).flatMap((e) => arr(e.claims).map((c) => c.record)));
+  if (!saved.size) return [];
+  return of(map, 'feature').filter(live).flatMap(({ id }) => {
+    const records = recordsOf(map, id);
+    const { paths } = records.some((r) => saved.has(r)) ? survey(map, records) : { paths: [] };
+    const left = paths.filter((p) => !p.entry).length;
+    return left ? [`${left} of ${paths.length} paths in the code cited for ${id} are not accounted for. Run fmap paths ${id}.`] : [];
+  });
 }
 
 function rulesWithNoCondition(map, records) {
@@ -46,11 +66,13 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
   const { id } = feature;
   const records = recordsOf(map, id);
   const claimed = closing || !task.claimed_at ? null : Date.parse(task.claimed_at);
-  const savedSince = (record) => claimed !== null && fs.statSync(map.byId.get(record).file).mtimeMs >= claimed;
+  const savedSince = (record) => claimed !== null && savedAt(map, record) >= claimed;
   const traced = records.filter((r) => !kindOf(map, r, 'outcome'));
   const idle = claimed !== null && !liveEvidence(map).some((e) => arr(e.claims).some((c) => traced.includes(c.record)) && savedSince(e.id));
-  const judged = arr(task.verdicts).map((v) => v.record);
-  const unjudged = closing || unseconded ? [] : traced.filter((r) => (r === id || savedSince(r)) && !judged.includes(r));
+  const judged = new Map(arr(task.verdicts).map((v) => [v.record, v.words]));
+  const judging = closing || unseconded ? [] : traced.filter((r) => r === id || savedSince(r));
+  const unjudged = judging.filter((r) => !judged.has(r));
+  const reworded = judging.filter((r) => judged.get(r) && judged.get(r) !== wordsOf(map, r));
   const { paths, skipped, outside } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
   const rules = rulesWithNoCondition(map, records);
@@ -83,8 +105,9 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
       'The feature is still marked discovered.',
       `Run fmap set ${id} knowledge.assessment <assessment>, with what its evidence supports.`,
     ],
-    unjudged.length && [
-      `${plural(unjudged.length, 'record waits', 'records wait')} for a second reader: ${unjudged.join(', ')}.`,
+    (unjudged.length || reworded.length) && [
+      ...(unjudged.length ? [`${plural(unjudged.length, 'record waits', 'records wait')} for a second reader: ${unjudged.join(', ')}.`] : []),
+      ...(reworded.length ? [`${plural(reworded.length, 'record')} changed after its verdict, so that verdict no longer counts: ${reworded.join(', ')}.`] : []),
       `Have an agent that did not write them try to break each, as protocols/second-reader.md says. Record what it found with fmap task verdict ${task.id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>". When nobody else can read them, complete the task with --no-second-reader "<why>".`,
     ],
   ].filter(Boolean);
@@ -92,4 +115,4 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
   return [...skipped.map(unchecked), ...outside.map(leftOut)];
 }
 
-module.exports = { tracedFeature, entriesNaming, refuseNamed, refuseUntraced };
+module.exports = { tracedFeature, wordsOf, pathsLeft, entriesNaming, refuseNamed, refuseUntraced };

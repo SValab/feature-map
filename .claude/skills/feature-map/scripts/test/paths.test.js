@@ -723,6 +723,8 @@ test('a trace task waits for a verdict on its feature and on each rule and workf
   const verdict = (...args) => run('verdict', id, ...args);
   assert.deepStrictEqual(waits(), ['feat.order.submit', 'rule.supplier.active']);
   assert.deepStrictEqual(verdict('rule.nope', 'holds', '--note', 'x'), [1, 'No record has the id "rule.nope".\n']);
+  assert.deepStrictEqual(verdict('ev.order-service.submit', 'holds', '--note', 'x'), [1, 'ev.order-service.submit is not feat.order.submit, or one of its workflows, rules, or outcomes, so a verdict on it says nothing about this trace.\n']);
+  assert.deepStrictEqual(run('verdict', 'task.f0f23454', 'feat.order.expire-stale', 'holds', '--note', 'x'), [1, 'task.f0f23454 does not trace a feature, and only such a task takes verdicts.\n']);
   assert.deepStrictEqual(verdict('rule.supplier.active', 'holds', '--note', ' '), [1, '--note says the case tried, and the code that settles it.\n']);
   assert.deepStrictEqual(verdict('rule.supplier.active', 'fine', '--note', 'x'), [1, 'A verdict is holds, corrected, or doubtful.\n']);
   const doubt = verdict('rule.supplier.active', 'doubtful', '--note', 'The status may be blank.');
@@ -732,11 +734,40 @@ test('a trace task waits for a verdict on its feature and on each rule and workf
   assert.deepStrictEqual(waits(), ['feat.order.submit']);
   verdict('rule.supplier.active', 'holds', '--note', 'A blank status is refused, rules.js:5.');
   const held = () => read(dir, `.feature-map/exploration/tasks/${id}.json`);
-  assert.deepStrictEqual(held().verdicts.map(({ read_at: at, ...v }) => [v, /^\d{4}-/.test(at)]), [[{ record: 'rule.supplier.active', verdict: 'holds', note: 'A blank status is refused, rules.js:5.' }, true]]);
+  assert.deepStrictEqual(held().verdicts.map(({ read_at: at, words, ...v }) => [v, /^\d{4}-/.test(at), /^[0-9a-f]{40}$/.test(words)]), [[{ record: 'rule.supplier.active', verdict: 'holds', note: 'A blank status is refused, rules.js:5.' }, true, true]]);
+  const RULE = '.feature-map/rules/rule.supplier.active.json';
+  edit(dir, RULE, (d) => {
+    d.knowledge.limitations = ['Read once.'];
+    d.not_seen_working = [];
+  });
+  assert.match(run('done', id)[1], /\n1 record waits for a second reader: feat\.order\.submit\.\nHave an agent/, 'what the map knows of the record is not its words');
+  edit(dir, RULE, (d) => void (d.statement = `${d.statement} Always.`));
+  assert.match(run('done', id)[1], /\n1 record changed after its verdict, so that verdict no longer counts: rule\.supplier\.active\.\nHave an agent/);
+  verdict('rule.supplier.active', 'corrected', '--note', 'A blank status is refused, rules.js:5.');
+  assert.doesNotMatch(run('done', id)[1], /changed after/);
+  run('set', id, '--state', 'queued');
+  assert.ok(!('verdicts' in held()), 'a released task starts again');
+  run('next');
+  edit(dir, SUBMIT, () => {});
   assert.deepStrictEqual(run('done', id, '--no-second-reader'), [1, '--no-second-reader says why nobody else read the records.\n']);
   assert.ok(!('no_second_reader' in held()));
   assert.match(run('done', id, '--no-second-reader', 'Subagents are off.')[1], new RegExp(`^${id} is complete`));
   assert.strictEqual(held().no_second_reader, 'Subagents are off.');
+});
+
+test('finishing other work warns of each feature whose evidence it saved and left with paths that nothing accounts for', () => {
+  const { dir } = repo();
+  edit(dir, SUBMIT, (e) => void e.paths.pop());
+  fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  const finish = (target, work) => {
+    fmap(dir, 'task', 'add', '--target', target, '--work', 'discover', '--objective', `Read ${target}`, '--importance', '5');
+    const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+    work();
+    const r = fmap(dir, 'task', 'done', id, '--done', 'Read it');
+    return [r.code, r.out.split('\n').filter((l) => l.includes('not accounted for'))];
+  };
+  assert.deepStrictEqual(finish('src/shared', () => {}), [0, []], 'the evidence is from before the claim');
+  assert.deepStrictEqual(finish('src/orders', () => edit(dir, SUBMIT, () => {})), [0, ['WARNING 1 of 3 paths in the code cited for feat.order.submit are not accounted for. Run fmap paths feat.order.submit.']]);
 });
 
 const discover = (dir, ...ids) => ids.forEach((id) => edit(dir, `${F}${id}.json`, (f) => void (f.knowledge.assessment = 'discovered')));
