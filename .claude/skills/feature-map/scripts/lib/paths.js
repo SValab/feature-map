@@ -406,11 +406,16 @@ const pathAt = (text, file, line) => [...decisions(text, file), ...calls(text, f
 
 const opened = new WeakMap();
 
+function foldersBeside(source) {
+  const gitDir = git(source, 'rev-parse', '--git-common-dir');
+  return [...new Set([source, ...(gitDir ? [path.dirname(path.resolve(source, gitDir))] : [])].map((dir) => path.dirname(dir)))];
+}
+
 function cited(map, evidence) {
   if (!opened.has(map)) opened.set(map, { homes: new Map(), texts: new Map(), siblings: null });
   const memo = opened.get(map);
   const checkouts = (url) => {
-    memo.siblings = memo.siblings || fs.readdirSync(path.dirname(map.source)).map((name) => path.join(path.dirname(map.source), name))
+    memo.siblings = memo.siblings || foldersBeside(map.source).flatMap((parent) => fs.readdirSync(parent).map((name) => path.join(parent, name)))
       .filter((dir) => fs.existsSync(path.join(dir, '.git'))).map((dir) => ({ dir, url: remoteUrl(dir) }));
     return memo.siblings.filter((s) => s.url === url).map((s) => s.dir);
   };

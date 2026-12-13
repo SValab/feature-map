@@ -446,6 +446,9 @@ test('evidence of another repository is read from a checkout beside the source, 
     return [r.code, r.out.split('\n').filter((l) => /^(WARNING|\d+ of|\S+ @)/.test(l))];
   };
   assert.deepStrictEqual(run(), [2, [`src/save.js @${commit.slice(0, 7)} of ${url} save (lines 2-6)`, '0 of 2 paths accounted for']]);
+  const away = path.join(tmp(), 'source');
+  git(dir, 'worktree', 'add', '-q', away, 'HEAD');
+  assert.match(fmap(dir, 'paths', 'ev.save.read', '--source', away).out, /\n0 of 2 paths accounted for/, 'a worktree finds the checkouts beside its main checkout');
   const other = 'https://example.com/other.git';
   assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
   assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} beside the source repository does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
