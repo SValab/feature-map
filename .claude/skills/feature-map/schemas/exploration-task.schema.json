@@ -59,6 +59,7 @@
       }
     },
     "no_second_reader": { "description": "Why the trace task was completed with no second reader.", "$ref": "common.schema.json#/$defs/text" },
+    "no_paths": { "description": "Why the code the trace task read decides nothing, so there was no path to account for.", "$ref": "common.schema.json#/$defs/text" },
     "source_revision": { "$ref": "common.schema.json#/$defs/commit" },
     "dedup_key": { "$ref": "common.schema.json#/$defs/text" },
     "completed_steps": { "$ref": "common.schema.json#/$defs/texts" },

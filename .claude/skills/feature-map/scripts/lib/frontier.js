@@ -222,7 +222,7 @@ function finishTask(map, id, o) {
   refuseNamed(map, id);
   const empty = untraced(map);
   if (empty.length) throw new Stop(`These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
-  const unread = refuseUntraced(map, rec.data, { unseconded: o.unseconded });
+  const warnings = refuseUntraced(map, rec.data, o);
   const task = {
     ...rec.data,
     state: 'complete',
@@ -230,10 +230,11 @@ function finishTask(map, id, o) {
     remaining: [],
     evidence: [...new Set([...arr(rec.data.evidence), ...arr(o.evidence)])],
     ...(o.unseconded ? { no_second_reader: o.unseconded } : {}),
+    ...(o.noPaths ? { no_paths: o.noPaths } : {}),
     updated_at: now(),
   };
   put(map, 'exploration-task', task);
-  return { task, unread };
+  return { task, warnings };
 }
 
 const VERDICTS = ['holds', 'corrected', 'doubtful'];
@@ -261,7 +262,7 @@ function closeTask(map, id, o) {
   if (!arr(o.done).length) throw new Stop('Closing a task needs --done "<what was established>".');
   refuseGapsLeft(map, rec.data);
   refuseNamed(map, id);
-  refuseUntraced(map, rec.data, { closing: true });
+  refuseUntraced(map, rec.data, { ...o, closing: true });
   const task = {
     ...rec.data,
     state: 'complete',
@@ -269,6 +270,7 @@ function closeTask(map, id, o) {
     completed_steps: [...arr(rec.data.completed_steps), ...o.done],
     remaining: [],
     evidence: [...new Set([...arr(rec.data.evidence), ...arr(o.evidence)])],
+    ...(o.noPaths ? { no_paths: o.noPaths } : {}),
     updated_at: now(),
   };
   delete task.resume_state;

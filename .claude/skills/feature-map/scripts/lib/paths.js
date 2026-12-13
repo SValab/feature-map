@@ -3,7 +3,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { arr, of, git, readBlobs, remoteUrl, restsOn, live, dataOf } = require('./store');
+const { plural } = require('./prose');
+const { arr, of, git, readBlobs, remoteUrl, restsOn, live, dataOf, kindOf } = require('./store');
 const { edges, liveEvidence } = require('./graph');
 
 const NO_CODE = /\.(?:md|markdown|txt|rst|json|jsonl|ya?ml|toml|css|scss|less|csv|tsv|xml|svg|config|resx)$/i;
@@ -478,18 +479,24 @@ function foldersBeside(source) {
 }
 
 function cited(map, evidence) {
-  if (!opened.has(map)) opened.set(map, { homes: new Map(), texts: new Map(), siblings: null });
+  if (!opened.has(map)) opened.set(map, { homes: new Map(), texts: new Map(), held: new Map(), siblings: null });
   const memo = opened.get(map);
   const checkouts = (url) => {
     memo.siblings = memo.siblings || foldersBeside(map.source).flatMap((parent) => fs.readdirSync(parent).map((name) => path.join(parent, name)))
       .filter((dir) => fs.existsSync(path.join(dir, '.git'))).map((dir) => ({ dir, url: remoteUrl(dir) }));
     return memo.siblings.filter((s) => s.url === url).map((s) => s.dir);
   };
+  const holdsObject = (dir, spec) => {
+    const key = `${dir}\0${spec}`;
+    if (!memo.held.has(key)) memo.held.set(key, git(dir, 'cat-file', '-e', spec) !== null);
+    return memo.held.get(key);
+  };
+  const holdsCommit = (dir, commit) => holdsObject(dir, `${commit}^{commit}`);
   const find = (url, commit) => {
     if (!url) return { dir: map.source };
     const dirs = checkouts(url);
     if (!dirs.length) return { reason: `No folder beside the source repository is a checkout of ${url}.` };
-    const dir = dirs.find((d) => git(d, 'cat-file', '-e', `${commit}^{commit}`) !== null);
+    const dir = dirs.find((d) => holdsCommit(d, commit));
     return dir ? { dir } : { reason: `The checkout of ${url} beside the source repository does not hold commit ${commit.slice(0, 7)}.` };
   };
   const home = (e) => {
@@ -506,7 +513,14 @@ function cited(map, evidence) {
     const got = readBlobs(dir, [...specs]) || new Map();
     for (const spec of specs) memo.texts.set(`${dir}\0${spec}`, (got.get(spec) || '').includes('\0') ? undefined : got.get(spec));
   }
-  return { unread: (e) => home(e).reason, text: (e, file) => memo.texts.get(keyOf(e, file)) };
+  const text = (e, file) => memo.texts.get(keyOf(e, file));
+  const unread = (e, file) => {
+    const { dir, reason } = home(e);
+    if (reason || text(e, file) !== undefined) return reason;
+    if (!holdsCommit(dir, e.commit)) return `Git finds no commit ${e.commit.slice(0, 7)} in the source repository.`;
+    return holdsObject(dir, `${e.commit}:${file}`) ? undefined : `Commit ${e.commit.slice(0, 7)} holds no file ${file}.`;
+  };
+  return { unread, text };
 }
 
 const range = (lines) => {
@@ -531,9 +545,10 @@ function scopeOf(source, declared) {
 const within = (scope, line) => scope.some((r) => holds(r, line));
 
 function lapse(map, { task }) {
-  const rec = map.byId.get(task);
-  if (!task || (rec && rec.data.state !== 'complete')) return null;
-  return `${task} ${rec ? 'is complete' : 'does not exist'}`;
+  if (!task) return null;
+  if (!map.byId.has(task)) return `${task} does not exist`;
+  if (!kindOf(map, task, 'exploration-task')) return `${task} is not a task`;
+  return dataOf(map, task).state === 'complete' ? `${task} is complete` : null;
 }
 
 const traces = (map) => liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit);
@@ -542,11 +557,11 @@ function survey(map, records) {
   const wanted = new Set(records);
   const evidence = traces(map).filter((e) => arr(e.claims).some((c) => wanted.has(c.record)));
   const read = cited(map, evidence);
-  const skipped = evidence.filter(read.unread).map((e) => ({ evidence: e.id, repository: e.repository, reason: read.unread(e) }));
+  const skipped = evidence.flatMap((e) => [...new Set(arr(e.sources).map((s) => read.unread(e, s.path)).filter(Boolean))].map((reason) => ({ evidence: e.id, reason })));
   const files = new Map();
   for (const e of evidence) {
     for (const file of new Set(arr(e.sources).map((s) => s.path))) {
-      const text = read.unread(e) ? undefined : read.text(e, file);
+      const text = read.text(e, file);
       if (text === undefined) continue;
       const key = `${e.repository || ''}\0${file}\0${text}`;
       if (!files.has(key)) files.set(key, { repository: e.repository, path: file, commit: e.commit, text, scopes: [], entries: new Map() });
@@ -554,7 +569,8 @@ function survey(map, records) {
       const declared = procedures(text, file);
       for (const s of e.sources.filter((x) => x.path === file)) {
         const resting = arr(e.claims).filter((c) => restsOn(c, s));
-        if (!resting.length || resting.some((c) => !c.absence)) f.scopes.push({ evidence: e.id, ranges: scopeOf(s, declared) });
+        const ranges = scopeOf(s, declared);
+        if (!resting.length || resting.some((c) => !c.absence)) f.scopes.push({ evidence: e.id, ranges, loose: s.lines && ranges.length === 1 });
       }
       for (const entry of arr(e.paths).filter((p) => p.path === file)) {
         const lapsed = lapse(map, entry);
@@ -576,8 +592,15 @@ function survey(map, records) {
       ...entries.get(l.line),
     }));
   });
-  return { paths, skipped };
+  const outside = [...files.values()].map(({ path: file, text, scopes }) => {
+    const reached = [...scopes.flatMap((s) => s.ranges), ...procedures(text, file)];
+    return { path: file, count: decisions(text, file).filter((d) => !within(reached, d.line)).length, evidence: scopes.filter((s) => s.loose).map((s) => s.evidence) };
+  }).filter((o) => o.count && o.evidence.length);
+  return { paths, skipped, outside };
 }
+
+const unchecked = (s) => `${s.evidence}: its paths were not checked. ${s.reason}`;
+const leftOut = (o) => `${o.path}: ${plural(o.count, 'more decision')} ${o.count === 1 ? 'sits' : 'sit'} outside the cited lines and outside any procedure.`;
 
 function recordsOf(map, feature) {
   const d = dataOf(map, feature);
@@ -591,4 +614,4 @@ function surveyFeatures(map) {
   return of(map, 'feature').filter((f) => live(f) && (f.knowledge || {}).assessment !== 'discovered').map((f) => ({ feature: f.id, ...survey(map, recordsOf(map, f.id)) }));
 }
 
-module.exports = { decisions, procedures, calls, pathAt, cited, range, traces, survey, surveyFeatures, recordsOf };
+module.exports = { decisions, procedures, calls, pathAt, cited, range, traces, survey, surveyFeatures, recordsOf, unchecked, leftOut };

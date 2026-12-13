@@ -5,7 +5,7 @@ const { liveEvidence } = require('./graph');
 const frontier = require('./frontier');
 const sync = require('./sync');
 const { trust, TRUST } = require('./action');
-const { surveyFeatures } = require('./paths');
+const { surveyFeatures, leftOut } = require('./paths');
 
 const CLASSIFYING = ['domain', 'capability', 'module'];
 const SEVERITY = ['critical', 'high', 'medium', 'low'];
@@ -51,6 +51,7 @@ function unaccounted(cx) {
   const lines = surveys.map(({ feature, paths }) => [feature, paths.filter((p) => !p.entry).length, paths.length]).filter(([, n]) => n);
   return [
     ...lines.map(([id, n, m]) => `${cx.label(id)}: ${n} of ${m} paths in the cited code are not accounted for.`),
+    ...surveys.flatMap((s) => s.outside.map((o) => `${cx.label(s.feature)}: ${leftOut(o)}`)),
     ...new Set(surveys.flatMap((s) => s.skipped.map((x) => `Not checked: ${x.reason}`))),
   ];
 }

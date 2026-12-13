@@ -12,7 +12,7 @@ const frontier = require('./lib/frontier');
 const sync = require('./lib/sync');
 const { coverage } = require('./lib/coverage');
 const { impact } = require('./lib/impact');
-const { survey, recordsOf } = require('./lib/paths');
+const { survey, recordsOf, unchecked, leftOut } = require('./lib/paths');
 const migration = require('./lib/migrate');
 const releases = require('./lib/release');
 const handovers = require('./lib/handovers');
@@ -119,8 +119,9 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
   find <words...> [--limit <n>]                   Search the map for records that mention the words
   show <id or alias>                              One record with its edges, evidence, and open tasks
   paths <feature id or evidence id> [--json]      List each line of the cited code that decides something, or calls
-                                                  a procedure that does, with what accounts for it. Exit 2 while a
-                                                  line is not accounted for. --json prints those lines by evidence
+                                                  a procedure that does, with what accounts for it, and how many
+                                                  decisions the cited lines leave out of a file's top level. Exit 2
+                                                  while a line is not accounted for. --json prints those lines by evidence
                                                   id: complete each with record and means, task, or technical, and
                                                   add it with fmap set <evidence id> paths+
 
@@ -133,7 +134,7 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   done refuses every task while one has none
   task next                                      Resume the interrupted task, or claim the best queued one
   task done <id> [--done <step>]... [--evidence <id or a,b>]... [--no-remaining] [--force]
-            [--no-second-reader <why>]
+            [--no-second-reader <why>] [--no-paths <why>]
                                                   Validate, complete a claimed task from any state, and checkpoint. --evidence takes one id or a comma list.
                                                   Refuses while evidence the task wrote has a warning, unless --force,
                                                   while a gap the task covers remains, other than a warning, and while
@@ -141,7 +142,8 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   Refuses a trace task until evidence was saved since it was claimed,
                                                   fmap paths finds nothing unaccounted for, each rule cites its
                                                   condition, each api entry point has called_by, and each record has
-                                                  a verdict, or --no-second-reader says why there is none
+                                                  a verdict, or --no-second-reader says why there is none.
+                                                  --no-paths says why the cited code decides nothing
   task verdict <task id> <record id> <holds|corrected|doubtful> --note <text>
                                                   Keep what a second reader found on a record of a trace task. --note
                                                   says the case tried, and the code that settles it. A new verdict on
@@ -149,7 +151,7 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
   task set <id> [--state <s>] [--done <step>]... [--remaining <item>]... [--no-remaining]
            [--evidence <id or a,b>]... [--stop-reason <text>] [--note <text>]
                                                   --note adds dated words to the task and leaves its objective
-  task close <id> --done <what was established> [--evidence <id or a,b>]...
+  task close <id> --done <what was established> [--evidence <id or a,b>]... [--no-paths <why>]
                                                   Complete a task whose work was done outside a run. --evidence takes one id or a comma list
   task list [--state <s>] [--all]                 --state in_progress lists every claimed task
   checkpoint [--note <text>] [--limitation <text>]...
@@ -312,8 +314,6 @@ function checked(map, allow = () => false) {
   if (errors.length) throw new Stop(`The map has ${errors.length} validation error(s). Run "fmap validate" and fix them first.`);
   return map;
 }
-
-const unchecked = (s) => `${s.evidence}: its paths were not checked. ${s.reason}`;
 
 function standing(d) {
   const k = d.knowledge || { coverage: 'unexplored', assessment: 'unknown' };
@@ -911,7 +911,7 @@ const commands = {
     const traced = kind === 'evidence' && graph.liveEvidence(map).includes(data) && data.type === 'source_trace';
     if (kind !== 'feature' && !traced) throw new Stop('Usage: fmap paths <feature id or evidence id> [--json]. The evidence is a source_trace that no later evidence supersedes.');
     if (!map.head()) throw new Stop(`fmap paths reads the cited code from Git, and ${map.source} is not a Git repository.`);
-    const { paths, skipped } = survey(map, traced ? arr(data.claims).map((c) => c.record) : recordsOf(map, data.id));
+    const { paths, skipped, outside } = survey(map, traced ? arr(data.claims).map((c) => c.record) : recordsOf(map, data.id));
     const mine = paths.filter((p) => !traced || p.evidence.includes(data.id));
     const left = mine.filter((p) => !p.entry);
     const warn = opt.json ? console.error : say;
@@ -934,6 +934,7 @@ const commands = {
     }
     for (const s of skipped.filter((x) => !traced || x.evidence === data.id)) warn(`WARNING ${unchecked(s)}`);
     if (!opt.json) say(`${mine.length - left.length} of ${mine.length} paths accounted for`);
+    for (const o of outside.filter((x) => !traced || x.evidence.includes(data.id))) warn(leftOut(o));
   },
 
   explore() {
@@ -951,6 +952,7 @@ const commands = {
   task() {
     const map = openMap();
     const sub = pos[1];
+    if (one('no-paths') === true) throw new Stop('--no-paths says why the cited code decides nothing.');
     const evidenceIds = () => {
       const ids = many('evidence').flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
       const unknown = ids.filter((e) => (map.byId.get(e) || {}).kind !== 'evidence');
@@ -1039,15 +1041,15 @@ const commands = {
       }).map((r) => r.data.id);
       const why = runnable ? `This run can run the product with ${runtime.trim()}, so each rule needs evidence from it` : 'Each carries a high or critical concern';
       if (unproven.length) throw new Stop(`${unproven.join(', ')} ${unproven.length > 1 ? 'were' : 'was'} not observed on the running product. ${why}. Prove it with the runtime you named at "explore start". If the product cannot run now, run "fmap task add --work verify --target ${target} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot run now>'".`);
-      const { task, unread } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null, unseconded: one('no-second-reader') });
-      for (const s of unread) say(`WARNING ${unchecked(s)}`);
+      const { task, warnings: shown } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null, unseconded: one('no-second-reader'), noPaths: one('no-paths') });
+      for (const w of shown) say(`WARNING ${w}`);
       const cp = frontier.checkpoint(map, { note: `Completed ${task.id}` });
       say(`${task.id} is complete. Wrote ${cp.id}.`);
     } else if (sub === 'verdict') {
       frontier.giveVerdict(map, pos[2] || '', pos[3] || '', pos[4], one('note'));
       say(`Recorded ${pos[4]} on ${pos[3]} in ${pos[2]}.`);
     } else if (sub === 'close') {
-      const task = frontier.closeTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds() });
+      const task = frontier.closeTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), noPaths: one('no-paths') });
       say(`${task.id} is complete.`);
     } else if (sub === 'list') {
       const state = one('state');

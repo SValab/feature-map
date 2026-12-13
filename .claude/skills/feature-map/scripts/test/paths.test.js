@@ -438,8 +438,9 @@ test('fmap paths prints the decision and call lines of the cited code by procedu
     edit(dir, OPEN, (t) => void (t.state = state));
     return fmap(dir, 'paths', 'feat.order.submit').out.split('\n').find((l) => l.startsWith('  8  ')).split(': ')[0];
   };
-  assert.deepStrictEqual([['task.gone', 'queued'], ['task.f0f23454', 'complete'], ['task.f0f23454', 'queued']].map(([task, state]) => eighth(task, state)), [
+  assert.deepStrictEqual([['task.gone', 'queued'], ['rule.supplier.active', 'queued'], ['task.f0f23454', 'complete'], ['task.f0f23454', 'queued']].map(([task, state]) => eighth(task, state)), [
     '  8  NOT ACCOUNTED FOR (task.gone does not exist)',
+    '  8  NOT ACCOUNTED FOR (rule.supplier.active is not a task)',
     '  8  NOT ACCOUNTED FOR (task.f0f23454 is complete)',
     '  8  task.f0f23454',
   ]);
@@ -496,7 +497,7 @@ test('an entry accounts for its line in all the evidence on the same records tha
   }), rows.map(([name, , expected]) => [name, expected]));
 });
 
-test('evidence of another repository is read from a checkout beside the source, and the paths it cannot read are named', () => {
+test('evidence of another repository is read from a checkout beside the source, and the code Git cannot read is named', () => {
   const top = tmp();
   const { dir: made } = repo();
   const dir = path.join(top, 'app');
@@ -522,6 +523,9 @@ test('evidence of another repository is read from a checkout beside the source, 
   assert.match(fmap(dir, 'paths', 'ev.save.read', '--source', away).out, /\n0 of 2 paths accounted for/, 'a worktree finds the checkouts beside its main checkout');
   const other = 'https://example.com/other.git';
   assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
+  assert.deepStrictEqual(run({ repository: undefined, commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. Git finds no commit 1111111 in the source repository.`, '0 of 0 paths accounted for']]);
+  const head = git(dir, 'rev-parse', 'HEAD');
+  assert.deepStrictEqual(run({ repository: undefined, commit: head, sources: [{ path: 'src/gone.js' }, { path: 'src/shared' }] }), [0, [`WARNING ev.save.read: its paths were not checked. Commit ${head.slice(0, 7)} holds no file src/gone.js.`, '0 of 0 paths accounted for']]);
   assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} beside the source repository does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
 });
 
@@ -626,12 +630,44 @@ test('closing a trace task holds a described feature to its paths and conditions
   assert.strictEqual(close().code, 0);
 });
 
+test('a trace task whose cited code holds no path is refused, done or closed, until --no-paths says why the code decides nothing', () => {
+  const { dir } = repo();
+  const id = tracing(dir);
+  finishTrace(dir);
+  const constant = (e) => {
+    e.sources = [e.sources[0]];
+    e.claims[2].always = true;
+    delete e.paths;
+  };
+  edit(dir, SUBMIT, constant);
+  const run = (...args) => { const r = fmap(dir, 'task', ...args); return [r.code, r.out]; };
+  const refused = (...unread) => [1, [
+    `${id} traces feat.order.submit, and is not finished.`,
+    '',
+    'The cited code holds no line that decides anything, so there is no path to account for.',
+    ...unread,
+    'Cite the code that decides what happens. When none of the code does, run the command again with --no-paths "<why the code decides nothing>".',
+    '',
+  ].join('\n')];
+  const done = ['done', id, '--done', 'Traced it', '--no-second-reader', 'A test'];
+  assert.deepStrictEqual(run(...done), refused());
+  assert.deepStrictEqual(run('close', id, '--done', 'Traced it'), refused());
+  assert.deepStrictEqual(run(...done, '--no-paths'), [1, '--no-paths says why the cited code decides nothing.\n']);
+  edit(dir, SUBMIT, (e) => void (e.commit = PLACEHOLDER));
+  assert.deepStrictEqual(run(...done), refused(`- ev.order-service.submit: Git finds no commit 1111111 in the source repository.`));
+  assert.strictEqual(run(...done, '--no-paths', 'It only names the threshold.')[0], 0);
+  assert.strictEqual(read(dir, `.feature-map/exploration/tasks/${id}.json`).no_paths, 'It only names the threshold.');
+  const again = run('add', '--target', 'feat.order.submit', '--work', 'trace', '--objective', 'Trace it again')[1].match(/task\.[a-z0-9-]+/)[0];
+  assert.strictEqual(run('close', again, '--done', 'Traced it', '--no-paths', 'It only names the threshold.')[0], 0);
+  assert.strictEqual(read(dir, `.feature-map/exploration/tasks/${again}.json`).no_paths, 'It only names the threshold.');
+});
+
 test('a rule shows its condition when a source one claim rests on holds a decision, when a claim says it always holds, or when its code cannot be read', () => {
   const dir = path.join(tmp(), 'app');
   fs.cpSync(repo().dir, dir, { recursive: true });
   finishTrace(dir);
   const id = tracing(dir);
-  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test');
+  const done = (...args) => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test', ...args);
   const rows = [
     ['the source its claim rests on holds a decision', { rests_on: ['submitOrder'] }, true],
     ['the source its claim rests on holds none', { rests_on: ['APPROVAL_THRESHOLD'] }, false],
@@ -652,7 +688,7 @@ test('a rule shows its condition when a source one claim rests on holds a decisi
     e.claims[2] = { record: e.claims[2].record, claim: e.claims[2].claim, rests_on: ['APPROVAL_THRESHOLD'] };
     e.repository = other;
   });
-  const unread = done();
+  const unread = done('--no-paths', 'The code is elsewhere.');
   assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`]]);
 });
 
@@ -793,6 +829,26 @@ test('reaffirm carries each entry of paths to where its line moved, and leaves o
   const last = commit('a blank line').slice(0, 7);
   fmap(dir, 'reaffirm', `ev.order-service.submit.at-${head}`, '--drop', threshold);
   assert.deepStrictEqual(read(dir, `${E}ev.order-service.submit.at-${last}.json`).paths, [{ ...moved, line: 8, task: 'task.gone' }], '--drop takes out the entries of the records it names');
+});
+
+test('lines cited outside any procedure say how many more decisions the file holds there: in fmap paths, when the trace is done, and in the coverage report', () => {
+  const { dir, commit } = repo();
+  fs.writeFileSync(path.join(dir, 'src/page.asp'), source('<%', 'If a Then b', 'If c Then d', 'If e Then f', 'Sub g()', '  If h Then i', 'End Sub', '%>'));
+  commit('a page');
+  const more = (said) => `src/page.asp: ${said} outside the cited lines and outside any procedure.`;
+  const cite = (lines) => cites(dir, 'ev.page.read', [{ path: 'src/page.asp', lines }], { claims: [{ record: 'feat.order.submit', claim: 'It shows the page.' }], paths: [{ path: 'src/page.asp', line: 2, technical: 'a' }] });
+  const rows = [['2', [more('2 more decisions sit')]], ['2-3', [more('1 more decision sits')]], ['2-4', []], ['5-7', []]];
+  assert.deepStrictEqual(rows.map(([lines]) => {
+    cite(lines);
+    return [lines, fmap(dir, 'paths', 'ev.page.read').out.split(' paths accounted for\n')[1].split('\n').filter(Boolean)];
+  }), rows);
+  const id = tracing(dir);
+  finishTrace(dir);
+  cite('2');
+  assert.deepStrictEqual(Object.keys(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout)), []);
+  assert.match(fmap(dir, 'coverage').out, new RegExp(`^- Submit Purchase Order \\(\`feat.order.submit\`\\): ${more('2 more decisions sit')}$`, 'm'));
+  const done = fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test').out;
+  assert.deepStrictEqual(done.split('\n').filter((l) => l.includes('page.asp: ')), [`WARNING ${more('2 more decisions sit')}`]);
 });
 
 test('the coverage report counts the lines of each described feature that nothing accounts for, and names each repository it could not read', () => {

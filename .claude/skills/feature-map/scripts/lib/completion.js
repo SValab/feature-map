@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { Stop, arr, kindOf, live, restsOn } = require('./store');
 const { liveEvidence, resolve } = require('./graph');
-const { cited, decisions, range, recordsOf, survey, traces } = require('./paths');
+const { cited, decisions, leftOut, range, recordsOf, survey, traces, unchecked } = require('./paths');
 const { plural, cut } = require('./prose');
 
 const SHOWN = 40;
@@ -15,8 +15,9 @@ function tracedFeature(map, task) {
 function rulesWithNoCondition(map, records) {
   const evidence = traces(map).filter((e) => arr(e.claims).some((c) => records.includes(c.record)));
   const read = cited(map, evidence);
-  const shows = (e, c) => c.always || read.unread(e) || arr(e.sources).some((s) => {
-    const text = restsOn(c, s) ? read.text(e, s.path) : undefined;
+  const shows = (e, c) => c.always || arr(e.sources).filter((s) => restsOn(c, s)).some((s) => {
+    if (read.unread(e, s.path)) return true;
+    const text = read.text(e, s.path);
     const { from, to } = s.lines ? range(s.lines) : { from: 1, to: Infinity };
     return text !== undefined && decisions(text, s.path).some((d) => d.line >= from && d.line <= to);
   });
@@ -39,7 +40,7 @@ function refuseNamed(map, id) {
   }
 }
 
-function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
+function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}) {
   const feature = tracedFeature(map, task);
   if (!feature || (closing && (feature.knowledge || {}).assessment === 'discovered')) return [];
   const { id } = feature;
@@ -50,7 +51,7 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
   const idle = claimed !== null && !liveEvidence(map).some((e) => arr(e.claims).some((c) => traced.includes(c.record)) && savedSince(e.id));
   const judged = arr(task.verdicts).map((v) => v.record);
   const unjudged = closing || unseconded ? [] : traced.filter((r) => (r === id || savedSince(r)) && !judged.includes(r));
-  const { paths, skipped } = survey(map, records);
+  const { paths, skipped, outside } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
   const rules = rulesWithNoCondition(map, records);
   const unexplained = closing ? [] : arr(feature.entry_points).filter((e) => e.type === 'api' && !e.called_by).map((e) => e.id);
@@ -64,6 +65,11 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
       ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}${p.lapsed ? ` (${p.lapsed})` : ''}`),
       ...(left.length > SHOWN ? [`and ${left.length - SHOWN} more.`] : []),
       `Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths ${id} lists every line, and fmap paths ${id} --json prints entries to complete.`,
+    ],
+    !paths.length && !noPaths && [
+      'The cited code holds no line that decides anything, so there is no path to account for.',
+      ...skipped.map((s) => `- ${s.evidence}: ${s.reason}`),
+      'Cite the code that decides what happens. When none of the code does, run the command again with --no-paths "<why the code decides nothing>".',
     ],
     rules.length && [
       `${plural(rules.length, 'rule')} ${rules.length === 1 ? 'cites' : 'cite'} no line that decides anything, so nothing shows when ${rules.length === 1 ? 'it applies' : 'they apply'}: ${rules.join(', ')}.`,
@@ -83,7 +89,7 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
     ],
   ].filter(Boolean);
   if (problems.length) throw new Stop([`${task.id} traces ${id}, and is not finished.`, ...problems.map((p) => p.join('\n'))].join('\n\n'));
-  return skipped;
+  return [...skipped.map(unchecked), ...outside.map(leftOut)];
 }
 
 module.exports = { tracedFeature, entriesNaming, refuseNamed, refuseUntraced };
