@@ -1,0 +1,399 @@
+'use strict';
+// ponytail: reads text, not a syntax tree, so a decision in a form LANGUAGES does not list goes unseen. Add a parser when those matter.
+
+const { arr } = require('./store');
+
+const NO_CODE = /\.(?:md|markdown|txt|rst|json|jsonl|ya?ml|toml|css|scss|less|csv|tsv|xml|svg|config|resx)$/i;
+const SEPARATOR = '\0';
+const blank = (s) => s.replace(/[^\r\n]/g, ' ');
+const quoted = (s) => {
+  const eol = s.search(/[\r\n]/);
+  return eol < 0 ? '"'.repeat(s.length) : '"'.repeat(eol) + blank(s.slice(eol));
+};
+
+const C_NOTES = String.raw`\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)`;
+const LINE_STRINGS = String.raw`"(?:\\.|[^"\\\n])*"?|(?<!\w)'(?:\\.|[^'\\\n])*'?`;
+const REGEX_LITERAL = String.raw`(?<=(?:^|[(,=:[!&|?{;+]|=>|\b(?:return|typeof|case))\s*)\/(?![*\/ ])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n[])+\/[a-z]*`;
+const hides = (notes, strings, flags = 'g') => new RegExp(`(?<note>${notes})|${strings}`, flags);
+
+const BRANCH = String.raw`(?:if|else\s*if|catch)\b(?!\s*[:=,.])|case\b(?!\s*[:=,.])`;
+const heads = (pattern, flags = 'i') => new RegExp(`^(?:${pattern})`, flags);
+
+const LANGUAGES = {
+  vb: {
+    files: /\.(?:bas|cls|frm|ctl|vbs?|asp|asa|aspx|ascx|asax|master)$/i,
+    hide: hides(String.raw`'[^\n]*|(?<=(?:^|:)[ \t]*)rem\b[^\n]*`, String.raw`"(?:[^"\r\n]|"")*"?`, 'gim'),
+    heads: heads(String.raw`(?:if|else\s*if|case|catch)\b|on\s+error\s+(?:resume\s+next|goto\s+(?!0\b|-1\b)\w+)`),
+  },
+  js: {
+    files: /\.(?:[cm]?[jt]sx?|vue|svelte|html?)$/i,
+    hide: new RegExp(`(?<note>${C_NOTES}|<!--[^\\n]*)|${LINE_STRINGS}|${REGEX_LITERAL}|[\`{}]`, 'gm'),
+    heads: heads(BRANCH, ''),
+    blocks: true,
+  },
+  c: {
+    files: /\.(?:cs|java)$/i,
+    hide: hides(String.raw`${C_NOTES}|^[ \t]*#[^\n]*`, String.raw`"""[\s\S]*?(?:"""|$)|\$?@\$?"(?:[^"]|"")*"?|${LINE_STRINGS}`, 'gm'),
+    heads: heads(BRANCH, ''),
+    blocks: true,
+  },
+  php: {
+    files: /\.(?:php|phtml|inc)$/i,
+    hide: hides(String.raw`${C_NOTES}|#(?!\[)[^\n]*`, String.raw`<<<['"]?(\w+)['"]?\r?\n[\s\S]*?\n[ \t]*\2\b|"(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?`),
+    heads: heads(BRANCH),
+    blocks: true,
+    words: true,
+  },
+  py: {
+    files: /\.py$/i,
+    hide: hides(String.raw`#[^\n]*`, String.raw`("""|''')[\s\S]*?(?:\2|$)|${LINE_STRINGS}`),
+    heads: heads(String.raw`(?:if|elif|case)\b(?!\s*[:=,.)])|except\b`, ''),
+    words: true,
+  },
+  rb: {
+    files: /\.(?:rb|rake)$/i,
+    hide: hides(String.raw`#[^\n]*`, String.raw`"(?:\\[\s\S]|[^"\\])*"?|(?<!\w)'(?:\\[\s\S]|[^'\\])*'?`),
+    heads: heads(String.raw`(?:if|unless|elsif|when|rescue)\b`, ''),
+    blocks: true,
+    words: true,
+  },
+  sql: {
+    files: /\.(?:sql|prc|pks|pkb)$/i,
+    hide: hides(String.raw`--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)`, String.raw`'(?:[^']|'')*'?`),
+    heads: heads(String.raw`(?:if|else\s*if|elsif|(?:exception\s+)?when|begin\s+catch)\b`),
+    words: true,
+  },
+  other: {
+    files: /(?:)/,
+    hide: hides(String.raw`(?:^|(?<=\s))(?:\/\/|#|--|'\s|<!--)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|^[ \t]*(?:\*|rem\b)[^\n]*`, LINE_STRINGS, 'gim'),
+    heads: heads(String.raw`${BRANCH}|(?:elsif|elif|unless|when|except|rescue)\b(?!\s*[:=,.])|on\s+error\s+(?:resume\s+next|goto\s+(?!0\b)\w+)`),
+    blocks: true,
+    words: true,
+  },
+};
+const languageOf = (path) => Object.keys(LANGUAGES).find((k) => LANGUAGES[k].files.test(path));
+
+function hideScript(text) {
+  const token = new RegExp(LANGUAGES.js.hide);
+  const holes = [];
+  let out = '';
+  let at = 0;
+  const take = (to, how = (s) => s) => {
+    out += how(text.slice(at, to));
+    at = to;
+  };
+  const template = () => {
+    const end = /(?:\\[\s\S]|\$(?!\{)|[^`\\$])*/y;
+    end.lastIndex = at;
+    end.exec(text);
+    take(end.lastIndex, quoted);
+    if (text[at] === '$') {
+      take(at + 1, blank);
+      take(at + 1);
+      holes.push(0);
+    } else take(at + 1, quoted);
+  };
+  for (;;) {
+    token.lastIndex = at;
+    const m = token.exec(text);
+    if (!m) return out + text.slice(at);
+    take(m.index);
+    const [t] = m;
+    if (t === '`') {
+      take(at + 1, quoted);
+      template();
+    } else if (t === '}' && holes.at(-1) === 0) {
+      holes.pop();
+      take(at + 1);
+      template();
+    } else if (t === '{' || t === '}') {
+      if (holes.length) holes[holes.length - 1] += t === '{' ? 1 : -1;
+      take(at + 1);
+    } else take(at + t.length, m.groups.note === undefined ? quoted : blank);
+  }
+}
+
+const hide = (text, language) => (language === 'js' ? hideScript(text) : text.replace(LANGUAGES[language].hide, (m, ...rest) => (rest.at(-1).note === undefined ? quoted(m) : blank(m))));
+
+function only(text, pieces, language) {
+  let out = '';
+  let at = 0;
+  for (const [from, to] of pieces) {
+    out += `${blank(text.slice(at, from)).slice(0, -1)}${from > at ? SEPARATOR : ''}${hide(text.slice(from, to), language)}`;
+    at = to;
+  }
+  return out + (at < text.length ? `${SEPARATOR}${blank(text.slice(at + 1))}` : '');
+}
+
+const SERVER = { vb: /<%[=@]?(?<code>[\s\S]*?)(?:%>|$)/dg, php: /<\?(?:php\b|=)?(?<code>[\s\S]*?)(?:\?>|$)/dgi };
+const SCRIPT = /<script\b[^>]*>(?<code>[\s\S]*?)(?:<\/script|$)/dgi;
+const pieces = (text, pattern) => [...text.matchAll(pattern)].map((m) => m.indices.groups.code);
+
+function layers(text, path) {
+  if (NO_CODE.test(path)) return [];
+  const language = languageOf(path);
+  const server = SERVER[/\.(?:bas|cls|frm|ctl|vbs?)$/i.test(path) ? null : language];
+  const script = (page) => ({ language: 'js', code: only(page, pieces(page, SCRIPT), 'js') });
+  if (server) return [{ language, code: only(text, pieces(text, server), language) }, script(text.replace(server, (m) => blank(m)))];
+  if (/\.(?:vue|svelte|html?)$/i.test(path)) return [script(text)];
+  return [{ language, code: hide(text, language) }];
+}
+
+const CONTINUES = /[ \t]_\s*$|\\\s*$|(?:&&|\|\||\s\?)\s*$/;
+const CONTINUED = /\s*(?:&&|\|\||[?:]\s|(?:and|or)\b)/iy;
+
+function statements(code, language) {
+  const { blocks } = LANGUAGES[language];
+  const out = [];
+  const open = [];
+  let from = 0;
+  let line = 0;
+  const cut = (to, skip = 1) => {
+    const start = from + code.slice(from, to).match(/^[\s,)\]\0]*/)[0].length;
+    if (start < to) out.push({ from: start, to, inside: (open.findLast((o) => o.block) || {}).head });
+    from = to + skip;
+  };
+  const joined = () => open.length > 0 && !open.at(-1).block;
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === '(' || c === '[' || (c === '{' && !blocks)) open.push({});
+    else if (c === ')' || c === ']' || (c === '}' && !blocks)) {
+      if (joined()) open.pop();
+    } else if (c === '{') {
+      const head = code.slice(from, i).trim();
+      cut(i);
+      open.push({ block: true, head });
+    } else if (c === '}') {
+      cut(i);
+      while (joined()) open.pop();
+      open.pop();
+    } else if (c === SEPARATOR) {
+      cut(i);
+      while (joined()) open.pop();
+    } else if (c === ';' || (c === ':' && language === 'vb' && code[i + 1] !== '=')) {
+      if (!joined()) cut(i);
+    } else if (c === '\n') {
+      CONTINUED.lastIndex = i;
+      const last = code.slice(Math.max(from, line), i);
+      if (!joined() && (!last.trim() || (!CONTINUES.test(last) && !CONTINUED.test(code)))) cut(i);
+      line = i + 1;
+    }
+  }
+  cut(code.length);
+  return out;
+}
+
+function afterClosing(code, at) {
+  const [up, down] = [code[at], { '(': ')', '[': ']', '{': '}' }[code[at]]];
+  let depth = 0;
+  for (let i = at; i < code.length; i++) {
+    if (code[i] === up) depth++;
+    else if (code[i] === down && --depth === 0) return i + 1;
+  }
+  return code.length;
+}
+
+function hasItsElse(code, at) {
+  let depth = 0;
+  for (let i = at + 1; i < code.length; i++) {
+    if ('([{'.includes(code[i])) depth++;
+    else if (')]}'.includes(code[i]) && --depth < 0) return false;
+    else if (depth === 0 && code[i] === ':') return true;
+    else if (depth === 0 && code[i] === ';') return false;
+  }
+  return false;
+}
+
+const LOOP = /^(?:for|foreach|while)\s*(?:await\s*)?(?=\()/;
+const HEADERS = { vb: /^select\s+case\b/i };
+const JSX = /&&\s*\(?\s*<[\w>]/;
+const WITHIN = /\biif\s*\(|\bcase\s+(?:\S+\s+)?when\b/i;
+
+function testsOf(code, { from, to, inside }, language) {
+  const { heads: head, blocks } = LANGUAGES[language];
+  let text = code.slice(from, to);
+  if ((HEADERS[language] || /^switch\b/).test(text)) return null;
+  const loop = blocks && text.match(LOOP);
+  if (loop) text = text.slice(afterClosing(text, loop[0].length)).trimStart();
+  if (head.test(text) || (/^default\s*:/.test(text) && /^switch\b/.test(inside || ''))) {
+    const bracket = text.search(/\(/);
+    if (blocks && /^(?:else\s*)?if\s*\(/i.test(text)) return text.slice(bracket, afterClosing(text, bracket));
+    return text.split(/\bthen\b/i)[0];
+  }
+  if (WITHIN.test(text)) return text.split(/\bthen\b/i)[0];
+  for (const m of code.slice(from, to).matchAll(/\s\?\s/g)) if (hasItsElse(code, from + m.index + 1)) return code.slice(from, from + m.index);
+  const jsx = language === 'js' && text.match(JSX);
+  return jsx ? text.slice(0, jsx.index) : null;
+}
+
+const JOINS = /&&|\|\|/g;
+const WORD_JOINS = /&&|\|\||\b(?:and|or|andalso|orelse)\b/gi;
+
+const lineStarts = (text) => [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+function lineAt(starts, offset) {
+  let [low, high] = [0, starts.length];
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (starts[mid] <= offset) low = mid;
+    else high = mid;
+  }
+  return low + 1;
+}
+
+const said = (s) => s.replace(/[ \t]_[ \t]*\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+
+function arrowEnd(code, at) {
+  const start = at + code.slice(at).search(/\S|$/);
+  if (code[start] === '{') return afterClosing(code, start);
+  const carriesOn = /\s*[.?:&|+*/<=-]/y;
+  let depth = 0;
+  let line = start;
+  for (let i = start; i < code.length; i++) {
+    if ('([{'.includes(code[i])) depth++;
+    else if (')]}'.includes(code[i])) {
+      if (--depth < 0) return i;
+    } else if (depth === 0 && (code[i] === ';' || code[i] === ',')) return i;
+    else if (code[i] === '\n') {
+      carriesOn.lastIndex = i;
+      if (depth === 0 && !CONTINUES.test(code.slice(line, i)) && !carriesOn.test(code)) return i;
+      line = i + 1;
+    }
+  }
+  return code.length;
+}
+
+function bodyEnd(code, at, { block, arrow }) {
+  const follows = /\s*(?:\{|=>|:|throws\b|where\b)/y;
+  follows.lastIndex = at;
+  if (!follows.test(code)) return null;
+  for (let i = at; i < code.length; i++) {
+    if (code.startsWith('=>', i)) return arrow ? arrowEnd(code, i + 2) : null;
+    const typeLiteral = code[i] === '{' && /[:<|&,]\s*$/.test(code.slice(at, i));
+    if (code[i] === '(' || typeLiteral) i = afterClosing(code, i) - 1;
+    else if (code[i] === '{') return block ? afterClosing(code, i) : null;
+    else if (';=})'.includes(code[i])) return null;
+  }
+  return null;
+}
+
+const METHOD = /^[ \t\0]*((?:[\w$<>[\],.?&*@|\\"]+[ \t]+)*?)\*?([\w$#]+)[ \t]*(?:<[^()\n]{0,200}>)?\(/gm;
+const NOT_A_NAME = /^(?:if|for|foreach|while|switch|catch|function|using|lock|fixed|synchronized|with|return|await|async|typeof|new|super|this|elseif|when)$/;
+const NOT_A_DECLARATION = /\b(?:return|new|await|throw|else|case|typeof|delete|yield|in|of)\b/;
+const ASSIGNED = /^[ \t\0]*(?:(?:export|default|const|let|var|static|public|private|protected|readonly|override|declare)[ \t]+)*(?:[\w$]+\.)*([\w$#]+)[ \t]*(?::[^=\n]{0,300})?[=:]\s*(?:async\b[ \t]*)?(function\b|(?:<[^()\n]{0,200}>)?\(|[\w$]+[ \t]*=>)/gm;
+
+function inBraces(code, language) {
+  const found = [];
+  const add = (name, from, to) => to !== null && found.push({ name, from, to });
+  for (const m of code.matchAll(METHOD)) {
+    const [whole, before, name] = m;
+    if (NOT_A_NAME.test(name) || NOT_A_DECLARATION.test(before)) continue;
+    add(name, m.index, bodyEnd(code, afterClosing(code, m.index + whole.length - 1), { block: true, arrow: language === 'c' && before !== '' }));
+  }
+  if (language === 'js') {
+    for (const m of code.matchAll(ASSIGNED)) {
+      const at = m.index + m[0].length;
+      if (m[2].endsWith('=>')) add(m[1], m.index, arrowEnd(code, at));
+      else if (m[2] === 'function') add(m[1], m.index, bodyEnd(code, afterClosing(code, code.indexOf('(', at)), { block: true }));
+      else add(m[1], m.index, bodyEnd(code, afterClosing(code, at - 1), { arrow: true }));
+    }
+  }
+  return found;
+}
+
+const VB_EDGE = /^[ \t\0]*(?:(?:(?:public|private|friend|protected|static|shared|async|iterator|overrides|overridable|overloads|notoverridable|shadows|default|readonly|writeonly|partial)[ \t]+)*(?:function|sub|property(?:[ \t]+(?:get|let|set))?)[ \t]+(?<name>\w+)|end[ \t]+(?:function|sub|property)\b)/gim;
+
+function inVb(code) {
+  const found = [];
+  let open = null;
+  for (const m of code.matchAll(VB_EDGE)) {
+    if (m.groups.name) open = { name: m.groups.name, from: m.index + m[0].search(/[^ \t\0]/) };
+    else if (open) {
+      found.push({ ...open, to: m.index + m[0].length });
+      open = null;
+    }
+  }
+  return found;
+}
+
+function inPython(code) {
+  return [...code.matchAll(/^([ \t]*)(?:async[ \t]+)?def[ \t]+(\w+)[^(\n]*\(/gm)].map((m) => {
+    const body = afterClosing(code, m.index + m[0].length - 1);
+    let to = body;
+    for (const line of code.slice(body).matchAll(/\n([ \t]*)\S[^\n]*/g)) {
+      if (line[1].length <= m[1].length) break;
+      to = body + line.index + line[0].length;
+    }
+    return { name: m[2], from: m.index, to };
+  });
+}
+
+function inSql(code) {
+  const edges = [...code.matchAll(/^[ \t]*(?:(?:create(?:\s+or\s+(?:alter|replace))?|alter)\s+(?:proc(?:edure)?|function|trigger)\s+(?:[\w"[\]]+\.)*["[]?(?<name>\w+)|go[ \t\r]*$)/gim)];
+  return edges.map((m, i) => ({ name: m.groups.name, from: m.index, to: code.slice(0, (edges[i + 1] || { index: code.length }).index).trimEnd().length })).filter((p) => p.name);
+}
+
+const PROCEDURES = { vb: inVb, js: inBraces, c: inBraces, php: inBraces, py: inPython, sql: inSql };
+
+const scans = new Map();
+function scan(text, path) {
+  const key = `${path}\0${text}`;
+  if (scans.has(key)) return scans.get(key);
+  const starts = lineStarts(text);
+  const parts = layers(text, path).map(({ language, code }) => ({
+    language,
+    code,
+    statements: statements(code, language).map((s) => ({ ...s, line: lineAt(starts, s.from), said: () => said(text.slice(s.from, s.to)) })),
+    procedures: (PROCEDURES[language] || (() => []))(code, language).map((p) => ({ name: p.name, from: lineAt(starts, p.from), to: lineAt(starts, p.to - 1) })),
+  }));
+  scans.set(key, parts);
+  return parts;
+}
+
+function decisions(text, path) {
+  const found = new Map();
+  for (const { language, code, statements: list } of scan(text, path)) {
+    for (const s of list) {
+      const tests = testsOf(code, s, language);
+      if (tests === null) continue;
+      const conditions = 1 + arr(tests.match(language === 'js' || language === 'c' ? JOINS : WORD_JOINS)).length;
+      if (!found.has(s.line) || found.get(s.line).conditions < conditions) found.set(s.line, { line: s.line, text: s.said(), conditions });
+    }
+  }
+  return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+const procedures = (text, path) => scan(text, path).flatMap((part) => part.procedures).sort((a, b) => a.from - b.from || b.to - a.to);
+
+const holds = (p, line) => line >= p.from && line <= p.to;
+const FOLDED = ['vb', 'sql', 'php'];
+
+function isCall(language, before, name, after, owners) {
+  const owner = before.match(/([\w$]*)\s*(?:\.|->|::)\s*$/);
+  if (owner && language !== 'sql' && !owners.has(owner[1].toLowerCase())) return false;
+  if (language === 'vb') return !(/(?:^|\b(?:then|else)\b)\s*(?:set\s+|let\s+)?$/i.test(before) && /^\s*=/.test(after));
+  if (/^\s*(?:<[^()]*>)?\s*\(/.test(after)) return true;
+  if (language === 'sql') return /\b(?:exec(?:ute)?|call|perform)\s+(?:@\w+\s*=\s*)?[\w.[\]"]*$/i.test(before);
+  return language === 'js' && /^[A-Z]/.test(name) && before.endsWith('<');
+}
+
+function calls(text, path) {
+  const decided = decisions(text, path);
+  const found = new Map();
+  for (const { language, code, statements: list, procedures: declared } of scan(text, path)) {
+    const fold = (s) => (FOLDED.includes(language) ? s.toLowerCase() : s);
+    const deciding = new Map(declared.filter((p) => decided.some((d) => holds(p, d.line))).map((p) => [fold(p.name), p.name]));
+    if (!deciding.size) continue;
+    const owners = new Set(['this', '$this', 'self', 'me', 'static', 'base', ...[...code.matchAll(/\bclass\s+(\w+)/gi)].map((m) => m[1].toLowerCase())]);
+    for (const s of list) {
+      const statement = code.slice(s.from, s.to);
+      for (const m of statement.matchAll(/[\w$#]+/g)) {
+        const call = deciding.get(fold(m[0]));
+        if (!call || declared.some((p) => p.name === call && p.from === s.line)) continue;
+        if (isCall(language, statement.slice(0, m.index), m[0], statement.slice(m.index + m[0].length), owners)) found.set(`${s.line} ${call}`, { line: s.line, text: s.said(), call });
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+module.exports = { decisions, procedures, calls };
