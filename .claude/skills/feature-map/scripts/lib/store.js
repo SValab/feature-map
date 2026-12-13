@@ -202,6 +202,12 @@ function git(root, ...args) {
   }
 }
 
+// The origin URL identifies the repository. A local path, as in a clone of a clone, identifies only one machine.
+function remoteUrl(root) {
+  const url = git(root, 'config', '--get', 'remote.origin.url');
+  return url && /^[a-z][a-z0-9+.-]*:\/\/|^[^/\\:]+@[^:]+:/i.test(url) ? url : null;
+}
+
 // Reads many "<commit>:<path>" blobs with one git process. Folders and missing paths are left out.
 function readBlobs(root, specs) {
   let out;
@@ -249,4 +255,4 @@ const symbolIn = (symbol) => {
 const names = (source, restsOnEntry) => (source.symbol ? restsOnEntry === source.symbol || restsOnEntry === `${source.path}:${source.symbol}` : restsOnEntry === source.path);
 const restsOn = (c, s) => !arr(c.rests_on).length || c.rests_on.some((n) => names(s, n));
 
-module.exports = { SCHEMA_VERSION, Stop, KINDS, ENTITY_KINDS, READER_KINDS, CLAIMABLE, arr, stepsById, live, openDiscrepancy, findRoot, readJson, writeText, writeJson, lock, sourceOf, load, of, dataOf, kindOf, workflowsOf, put, saveManifest, git, readBlobs, revParse, head, now, day, ignored, symbolIn, names, restsOn };
+module.exports = { SCHEMA_VERSION, Stop, KINDS, ENTITY_KINDS, READER_KINDS, CLAIMABLE, arr, stepsById, live, openDiscrepancy, findRoot, readJson, writeText, writeJson, lock, sourceOf, load, of, dataOf, kindOf, workflowsOf, put, saveManifest, git, remoteUrl, readBlobs, revParse, head, now, day, ignored, symbolIn, names, restsOn };

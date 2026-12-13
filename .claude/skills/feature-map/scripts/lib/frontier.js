@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const store = require('./store');
 const schema = require('./schema');
 const { gaps, covers } = require('./gaps');
+const { tracedFeature, refuseUntraced } = require('./completion');
 const { SCHEMA_VERSION, Stop, arr, of, put, now } = store;
 
 const ORDER = ['queued', 'scoped', 'tracing', 'verifying', 'reconciled', 'complete'];
@@ -157,6 +158,7 @@ function setTask(map, id, o) {
   const to = o.state;
   if (to && to !== task.state) {
     if (task.state === 'complete') throw new Stop(`${id} is complete. Queue a new task for further work.`);
+    if (to === 'complete' && tracedFeature(map, task)) throw new Stop(`${id} traces ${task.target}, and completing it checks what the trace left out. Finish it with "fmap task done ${id}".`);
     if (PAUSED.includes(to)) {
       if (!o.stop_reason) throw new Stop(`Moving a task to ${to} needs --stop-reason.`);
       if (!PAUSED.includes(task.state)) task.resume_state = task.state;
@@ -202,6 +204,7 @@ function finishTask(map, id, o) {
   const remaining = o.remaining || arr(rec.data.remaining);
   if (remaining.length) throw new Stop(`${id} still lists remaining work. Queue each item with "fmap task add", then pass --no-remaining.`);
   refuseGapsLeft(map, rec.data);
+  const unread = refuseUntraced(map, rec.data);
   const task = {
     ...rec.data,
     state: 'complete',
@@ -211,7 +214,7 @@ function finishTask(map, id, o) {
     updated_at: now(),
   };
   put(map, 'exploration-task', task);
-  return task;
+  return { task, unread };
 }
 
 // Completes an open task whose work was done outside a run, such as while answering a question.
@@ -221,6 +224,7 @@ function closeTask(map, id, o) {
   if (rec.data.state === 'complete') throw new Stop(`${id} is already complete.`);
   if (!arr(o.done).length) throw new Stop('Closing a task needs --done "<what was established>".');
   refuseGapsLeft(map, rec.data);
+  refuseUntraced(map, rec.data, { closing: true });
   const task = {
     ...rec.data,
     state: 'complete',

@@ -1,7 +1,10 @@
 'use strict';
 // ponytail: reads text, not a syntax tree, so a decision in a form LANGUAGES does not list goes unseen. Add a parser when those matter.
 
-const { arr } = require('./store');
+const fs = require('fs');
+const path = require('path');
+const { arr, git, readBlobs, remoteUrl, restsOn, live, dataOf } = require('./store');
+const { edges, liveEvidence } = require('./graph');
 
 const NO_CODE = /\.(?:md|markdown|txt|rst|json|jsonl|ya?ml|toml|css|scss|less|csv|tsv|xml|svg|config|resx)$/i;
 const SEPARATOR = '\0';
@@ -71,7 +74,7 @@ const LANGUAGES = {
     words: true,
   },
 };
-const languageOf = (path) => Object.keys(LANGUAGES).find((k) => LANGUAGES[k].files.test(path));
+const languageOf = (file) => Object.keys(LANGUAGES).find((k) => LANGUAGES[k].files.test(file));
 
 function hideScript(text) {
   const token = new RegExp(LANGUAGES.js.hide);
@@ -129,13 +132,13 @@ const SERVER = { vb: /<%[=@]?(?<code>[\s\S]*?)(?:%>|$)/dg, php: /<\?(?:php\b|=)?
 const SCRIPT = /<script\b[^>]*>(?<code>[\s\S]*?)(?:<\/script|$)/dgi;
 const pieces = (text, pattern) => [...text.matchAll(pattern)].map((m) => m.indices.groups.code);
 
-function layers(text, path) {
-  if (NO_CODE.test(path)) return [];
-  const language = languageOf(path);
-  const server = SERVER[/\.(?:bas|cls|frm|ctl|vbs?)$/i.test(path) ? null : language];
+function layers(text, file) {
+  if (NO_CODE.test(file)) return [];
+  const language = languageOf(file);
+  const server = SERVER[/\.(?:bas|cls|frm|ctl|vbs?)$/i.test(file) ? null : language];
   const script = (page) => ({ language: 'js', code: only(page, pieces(page, SCRIPT), 'js') });
   if (server) return [{ language, code: only(text, pieces(text, server), language) }, script(text.replace(server, (m) => blank(m)))];
-  if (/\.(?:vue|svelte|html?)$/i.test(path)) return [script(text)];
+  if (/\.(?:vue|svelte|html?)$/i.test(file)) return [script(text)];
   return [{ language, code: hide(text, language) }];
 }
 
@@ -336,15 +339,15 @@ const PROCEDURES = { vb: inVb, js: inBraces, c: inBraces, php: inBraces, py: inP
 
 const remembered = (read) => {
   const seen = new Map();
-  return (text, path) => {
+  return (text, file) => {
     if (!seen.has(text)) seen.set(text, {});
-    return (seen.get(text)[path] ||= read(text, path));
+    return (seen.get(text)[file] ||= read(text, file));
   };
 };
 
-const scan = remembered((text, path) => {
+const scan = remembered((text, file) => {
   const starts = lineStarts(text);
-  return layers(text, path).map(({ language, code }) => ({
+  return layers(text, file).map(({ language, code }) => ({
     language,
     code,
     statements: statements(code, language).map((s) => ({ ...s, line: lineAt(starts, s.from), said: () => said(text.slice(s.from, s.to)) })),
@@ -352,9 +355,9 @@ const scan = remembered((text, path) => {
   }));
 });
 
-const decisions = remembered((text, path) => {
+const decisions = remembered((text, file) => {
   const found = new Map();
-  for (const { language, code, statements: list } of scan(text, path)) {
+  for (const { language, code, statements: list } of scan(text, file)) {
     for (const s of list) {
       const tests = testsOf(code, s, language);
       if (tests === null) continue;
@@ -365,7 +368,7 @@ const decisions = remembered((text, path) => {
   return [...found.values()].sort((a, b) => a.line - b.line);
 });
 
-const procedures = (text, path) => scan(text, path).flatMap((part) => part.procedures).sort((a, b) => a.from - b.from || b.to - a.to);
+const procedures = (text, file) => scan(text, file).flatMap((part) => part.procedures).sort((a, b) => a.from - b.from || b.to - a.to);
 
 const holds = (p, line) => line >= p.from && line <= p.to;
 const FOLDED = ['vb', 'sql', 'php'];
@@ -379,10 +382,10 @@ function isCall(language, before, name, after, owners) {
   return language === 'js' && /^[A-Z]/.test(name) && before.endsWith('<');
 }
 
-const calls = remembered((text, path) => {
-  const decided = decisions(text, path);
+const calls = remembered((text, file) => {
+  const decided = decisions(text, file);
   const found = new Map();
-  for (const { language, code, statements: list, procedures: declared } of scan(text, path)) {
+  for (const { language, code, statements: list, procedures: declared } of scan(text, file)) {
     const fold = (s) => (FOLDED.includes(language) ? s.toLowerCase() : s);
     const deciding = new Map(declared.filter((p) => decided.some((d) => holds(p, d.line))).map((p) => [fold(p.name), p.name]));
     if (!deciding.size) continue;
@@ -399,4 +402,104 @@ const calls = remembered((text, path) => {
   return [...found.values()].sort((a, b) => a.line - b.line);
 });
 
-module.exports = { decisions, procedures, calls };
+const opened = new WeakMap();
+
+function cited(map, evidence) {
+  if (!opened.has(map)) opened.set(map, { homes: new Map(), texts: new Map(), siblings: null });
+  const memo = opened.get(map);
+  const checkouts = (url) => {
+    memo.siblings = memo.siblings || fs.readdirSync(path.dirname(map.source)).map((name) => path.join(path.dirname(map.source), name))
+      .filter((dir) => fs.existsSync(path.join(dir, '.git'))).map((dir) => ({ dir, url: remoteUrl(dir) }));
+    return memo.siblings.filter((s) => s.url === url).map((s) => s.dir);
+  };
+  const find = (url, commit) => {
+    if (!url) return { dir: map.source };
+    const dirs = checkouts(url);
+    if (!dirs.length) return { reason: `No folder beside ${map.source} is a checkout of ${url}.` };
+    const dir = dirs.find((d) => git(d, 'cat-file', '-e', `${commit}^{commit}`) !== null);
+    return dir ? { dir } : { reason: `The checkout of ${url} in ${dirs.join(' and ')} does not hold commit ${commit.slice(0, 7)}.` };
+  };
+  const home = (e) => {
+    const key = `${e.repository || ''} ${e.commit}`;
+    if (!memo.homes.has(key)) memo.homes.set(key, find(e.repository, e.commit));
+    return memo.homes.get(key);
+  };
+  const keyOf = (e, file) => `${home(e).dir}\0${e.commit}:${file}`;
+  const wanted = new Map();
+  for (const e of evidence.filter((x) => home(x).dir)) {
+    for (const { path: file } of arr(e.sources)) if (!memo.texts.has(keyOf(e, file))) wanted.set(home(e).dir, (wanted.get(home(e).dir) || new Set()).add(`${e.commit}:${file}`));
+  }
+  for (const [dir, specs] of wanted) {
+    const got = readBlobs(dir, [...specs]) || new Map();
+    for (const spec of specs) memo.texts.set(`${dir}\0${spec}`, (got.get(spec) || '').includes('\0') ? undefined : got.get(spec));
+  }
+  return { unread: (e) => home(e).reason, text: (e, file) => memo.texts.get(keyOf(e, file)) };
+}
+
+const range = (lines) => {
+  const [from, to = from] = lines.split('-').map(Number);
+  return { from, to };
+};
+
+function outermost(list) {
+  const out = [];
+  for (const p of list) if (!out.length || p.from > out.at(-1).to) out.push(p);
+  return out;
+}
+
+function scopeOf(source, declared) {
+  const outer = outermost(declared);
+  const touched = (r) => outer.filter((p) => p.from <= r.to && p.to >= r.from);
+  if (source.lines) return [range(source.lines), ...touched(range(source.lines))];
+  const named = declared.filter((p) => source.symbol && p.name.toLowerCase() === source.symbol.toLowerCase());
+  return named.length ? named.flatMap(touched) : [{ from: 1, to: Infinity }];
+}
+
+const within = (scope, line) => scope.some((r) => holds(r, line));
+
+function survey(map, records) {
+  const wanted = new Set(records);
+  const evidence = liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit && arr(e.claims).some((c) => wanted.has(c.record)));
+  const read = cited(map, evidence);
+  const skipped = evidence.filter(read.unread).map((e) => ({ evidence: e.id, repository: e.repository, reason: read.unread(e) }));
+  const files = new Map();
+  for (const e of evidence) {
+    for (const file of new Set(arr(e.sources).map((s) => s.path))) {
+      const text = read.unread(e) ? undefined : read.text(e, file);
+      if (text === undefined) continue;
+      const key = `${e.repository || ''}\0${file}\0${text}`;
+      if (!files.has(key)) files.set(key, { repository: e.repository, path: file, commit: e.commit, text, scopes: [], entries: new Map() });
+      const f = files.get(key);
+      const declared = procedures(text, file);
+      for (const s of e.sources.filter((x) => x.path === file)) {
+        const resting = arr(e.claims).filter((c) => restsOn(c, s));
+        if (!resting.length || resting.some((c) => !c.absence)) f.scopes.push({ evidence: e.id, ranges: scopeOf(s, declared) });
+      }
+      for (const p of arr(e.paths)) if (p.path === file && !f.entries.has(p.line)) f.entries.set(p.line, p);
+    }
+  }
+  const paths = [...files.values()].flatMap(({ text, scopes, entries, ...file }) => {
+    const all = scopes.flatMap((s) => s.ranges);
+    const declared = procedures(text, file.path);
+    const outer = outermost(declared);
+    const lines = new Map(decisions(text, file.path).map((d) => [d.line, d]));
+    for (const c of calls(text, file.path)) if (!declared.some((p) => p.name === c.call && within(all, p.from))) lines.set(c.line, { ...c, ...lines.get(c.line) });
+    return [...lines.values()].filter((l) => within(all, l.line)).sort((a, b) => a.line - b.line).map((l) => ({
+      ...file,
+      ...l,
+      evidence: [...new Set(scopes.filter((s) => within(s.ranges, l.line)).map((s) => s.evidence))],
+      procedure: outer.find((p) => holds(p, l.line)),
+      entry: entries.get(l.line),
+    }));
+  });
+  return { paths, skipped };
+}
+
+function recordsOf(map, feature) {
+  const d = dataOf(map, feature);
+  const flows = arr(d.workflows);
+  const reached = edges(map).filter((e) => flows.includes(e.from) && ['governed_by', 'produces'].includes(e.type)).map((e) => e.to);
+  return [...new Set([feature, ...flows, ...arr(d.rules), ...reached])].filter((id) => dataOf(map, id) && live(dataOf(map, id)));
+}
+
+module.exports = { decisions, procedures, calls, cited, range, survey, recordsOf };

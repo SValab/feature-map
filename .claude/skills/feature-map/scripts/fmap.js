@@ -12,6 +12,7 @@ const frontier = require('./lib/frontier');
 const sync = require('./lib/sync');
 const { coverage } = require('./lib/coverage');
 const { impact } = require('./lib/impact');
+const { survey, recordsOf } = require('./lib/paths');
 const migration = require('./lib/migrate');
 const releases = require('./lib/release');
 const handovers = require('./lib/handovers');
@@ -19,7 +20,7 @@ const mainRoute = require('./lib/main-route');
 const compaction = require('./lib/compact');
 const worksWith = require('./lib/works-with');
 const { Stop } = frontier;
-const { andList } = require('./lib/prose');
+const { andList, cut } = require('./lib/prose');
 
 const LEVEL_PLURALS = { task: 'tasks', area: 'areas' };
 
@@ -117,6 +118,11 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   as notes/ or **/*.log, and close the queued discover tasks for them
   find <words...> [--limit <n>]                   Search the map for records that mention the words
   show <id or alias>                              One record with its edges, evidence, and open tasks
+  paths <feature id or evidence id> [--json]      List each line of the cited code that decides something, or calls
+                                                  a procedure that does, with what accounts for it. Exit 2 while a
+                                                  line is not accounted for. --json prints those lines by evidence
+                                                  id: complete each with record and means, task, or technical, and
+                                                  add it with fmap set <evidence id> paths+
 
   explore start --runtime <how to run the product, or "none: <why>"> [--scope <prefix>] [--budget <n>] [--note <text>]
   task add --target <t> --work <w> --objective <text> [--origin <o>] [--scope <s>]
@@ -238,7 +244,7 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
   graph-diff <rev-a> [<rev-b>]                    Records added, removed, and changed between two commits
 
 <command> --help prints the usage of that command.
-Exit codes: 0 ok, 1 error, 2 task add found the task already queued, 3 budget exhausted, 4 no ready task.`;
+Exit codes: 0 ok, 1 error, 2 task add found the task already queued or paths found a line not accounted for, 3 budget exhausted, 4 no ready task.`;
 
 function parse(argv) {
   const pos = [];
@@ -295,11 +301,7 @@ function checked(map, allow = () => false) {
   return map;
 }
 
-// The origin URL identifies the repository. A local path, as in a clone of a clone, identifies only one machine.
-function remoteUrl(root) {
-  const url = store.git(root, 'config', '--get', 'remote.origin.url');
-  return url && /^[a-z][a-z0-9+.-]*:\/\/|^[^/\\:]+@[^:]+:/i.test(url) ? url : null;
-}
+const unchecked = (s) => `${s.evidence}: its paths were not checked. ${s.reason}`;
 
 function standing(d) {
   const k = d.knowledge || { coverage: 'unexplored', assessment: 'unknown' };
@@ -453,7 +455,7 @@ const commands = {
     store.writeJson(file, {
       schema_version: store.SCHEMA_VERSION,
       product: { id: `product.${slug}`, name, summary: one('summary', '') },
-      repository: remoteUrl(repo),
+      repository: store.remoteUrl(repo),
       ...(repo === root ? {} : { source: path.relative(root, repo) }),
       sync: { last_synchronized_commit: store.head(repo), open_revision: null },
       release_branches: 'release/*',
@@ -544,7 +546,7 @@ const commands = {
         const changed = store.git(other, 'diff', '--name-only', 'HEAD');
         if (changed) throw new Stop(`${other} has changes to tracked files, so no commit matches what you read: ${changed.split('\n').join(', ')}. Cite a clean checkout made with \`git worktree add <path> HEAD\` in that repository.`);
         if (one('repository') === true) throw new Stop('--repository takes the URL people clone the repository from.');
-        const repository = one('repository') || remoteUrl(other);
+        const repository = one('repository') || store.remoteUrl(other);
         if (!repository) throw new Stop(`${other} has no origin URL that identifies it. Pass the URL people clone it from with --repository <url>.`);
         data = { ...base, type, repository, ...data, commit: otherHead };
       }
@@ -891,6 +893,37 @@ const commands = {
     for (const t of frontier.tasks(map).filter((t) => t.state !== 'complete' && t.target === id)) say(`  ${t.id} ${t.state}: ${t.objective}`);
   },
 
+  paths() {
+    const map = openMap();
+    const { kind, data } = graph.resolve(map, pos[1] || '') || {};
+    const traced = kind === 'evidence' && graph.liveEvidence(map).includes(data) && data.type === 'source_trace';
+    if (kind !== 'feature' && !traced) throw new Stop('Usage: fmap paths <feature id or evidence id> [--json]. The evidence is a source_trace that no later evidence supersedes.');
+    if (!map.head()) throw new Stop(`fmap paths reads the cited code from Git, and ${map.source} is not a Git repository.`);
+    const { paths, skipped } = survey(map, traced ? arr(data.claims).map((c) => c.record) : recordsOf(map, data.id));
+    const mine = paths.filter((p) => !traced || p.evidence.includes(data.id));
+    const left = mine.filter((p) => !p.entry);
+    const warn = opt.json ? console.error : say;
+    if (left.length) process.exitCode = 2;
+    if (opt.json) {
+      const byEvidence = {};
+      for (const p of left) (byEvidence[traced ? data.id : p.evidence[0]] ||= []).push({ path: p.path, line: p.line, text: p.text });
+      say(JSON.stringify(byEvidence, null, 2));
+    } else {
+      let last = '';
+      for (const p of mine) {
+        const head = `${p.path} @${p.commit.slice(0, 7)}${p.repository ? ` of ${p.repository}` : ''}${p.procedure ? ` ${p.procedure.name} (lines ${p.procedure.from}-${p.procedure.to})` : ''}`;
+        if (head !== last) say(`${last && '\n'}${head}`);
+        last = head;
+        const e = p.entry;
+        const mark = e ? e.record || e.task || `technical (${e.technical})` : 'NOT ACCOUNTED FOR';
+        say(`  ${p.line}  ${mark}: ${cut(p.text)}${p.conditions > 1 ? ` (${p.conditions} conditions)` : ''}${p.call ? ` (calls ${p.call})` : ''}`);
+      }
+      if (mine.length) say('');
+    }
+    for (const s of skipped.filter((x) => !traced || x.evidence === data.id)) warn(`WARNING ${unchecked(s)}`);
+    if (!opt.json) say(`${mine.length - left.length} of ${mine.length} paths accounted for`);
+  },
+
   explore() {
     if (pos[1] !== 'start') throw new Stop('Usage: fmap explore start --runtime <how you can run the product, or "none: <why>"> [--scope <prefix>] [--budget <n>]');
     // Naming the way to run the product up front makes step 7 use it, instead of settling for reading the code.
@@ -991,7 +1024,8 @@ const commands = {
       }).map((r) => r.data.id);
       const why = runnable ? `This run can run the product with ${runtime.trim()}, so each rule needs evidence from it` : 'Each carries a high or critical concern';
       if (unproven.length) throw new Stop(`${unproven.join(', ')} ${unproven.length > 1 ? 'were' : 'was'} not observed on the running product. ${why}. Prove it with the runtime you named at "explore start". If the product cannot run now, run "fmap task add --work verify --target ${target} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot run now>'".`);
-      const task = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null });
+      const { task, unread } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null });
+      for (const s of unread) say(`WARNING ${unchecked(s)}`);
       const cp = frontier.checkpoint(map, { note: `Completed ${task.id}` });
       say(`${task.id} is complete. Wrote ${cp.id}.`);
     } else if (sub === 'close') {
@@ -1281,7 +1315,7 @@ function syncFinish() {
 // Commands and subcommands that take no lock for their whole run: those that only read the map; action run,
 // which writes only to its run folder; and action accept, which takes the lock itself only to write the
 // acceptance. new takes the lock only with --write.
-const UNLOCKED = ['init', 'status', 'validate', 'schema', 'find', 'show', 'stale', 'graph-diff', 'manual', 'coverage', 'task list', 'sync finish', 'sync report', 'action run', 'action accept', 'action applies'];
+const UNLOCKED = ['init', 'status', 'validate', 'schema', 'find', 'show', 'paths', 'stale', 'graph-diff', 'manual', 'coverage', 'task list', 'sync finish', 'sync report', 'action run', 'action accept', 'action applies'];
 const writes = !UNLOCKED.includes(pos[0]) && !UNLOCKED.includes(`${pos[0]} ${pos[1]}`) && !(pos[0] === 'new' && !opt.write);
 let release = () => {};
 try {

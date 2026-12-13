@@ -45,7 +45,7 @@ const history = once(() => {
     assert.strictEqual(x.code, 0, x.out);
     return x.out;
   };
-  const add = (target, objective, ...more) => run('task', 'add', '--target', target, '--work', 'trace', '--objective', objective, '--importance', '5', ...more).match(/task\.[a-z0-9-]+/)[0];
+  const add = (target, objective, ...more) => run('task', 'add', '--target', target, '--work', 'reinvestigate', '--objective', objective, '--importance', '5', ...more).match(/task\.[a-z0-9-]+/)[0];
   const claim = (id) => assert.match(run('task', 'next'), new RegExp(`^Claimed ${id.replace('.', '\\.')}\\.`));
   const traced = (target, objective, ...evidence) => {
     const id = add(target, objective);

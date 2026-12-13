@@ -306,11 +306,11 @@ test('task done refuses a high or critical concern that was not observed running
   assert.strictEqual(done.code, 0, done.out);
 });
 
-test('task done refuses any rule read only from the code when the run named a way to run the product, until the traced record that uses the rule has a blocked verify task', () => {
+test('task done refuses any rule read only from the code when the run named a way to run the product, until the target of the task, which uses the rule, has a blocked verify task', () => {
   const trace = (runtime, target) => {
     const dir = copy();
     fmap(dir, 'explore', 'start', '--runtime', runtime);
-    fmap(dir, 'task', 'add', '--target', target, '--work', 'trace', '--objective', 'Trace the feature', '--importance', '5', '--cost', '1');
+    fmap(dir, 'task', 'add', '--target', target, '--work', 'reinvestigate', '--objective', 'Read the feature again', '--importance', '5', '--cost', '1');
     const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
     edit(dir, '.feature-map/rules/rule.supplier.active.json', (r) => void (r.name = 'Supplier must be active to order'));
     return { dir, id, done: fmap(dir, 'task', 'done', id, '--no-remaining') };

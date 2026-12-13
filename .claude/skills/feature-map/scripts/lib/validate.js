@@ -11,7 +11,7 @@ const { stageOf } = require('./split');
 const { settingKind, conditionSets, conditionWords } = require('./settings');
 const { impossibleMoves } = require('./state-machine');
 const { systems } = require('./works-with');
-const { decisions, calls } = require('./paths');
+const { decisions, calls, cited, range } = require('./paths');
 
 // The evidence types that can back each assessment.
 const SUPPORT = {
@@ -490,20 +490,16 @@ function checkPaths(rec, seen, ref, err) {
     if (!p.means) err(rec, `${at}.means`, `say in one sentence what happens on this path, as ${p.record} describes it.`);
     if (seen.get(p.record).kind !== 'rule') return;
     const onRule = claims.filter((c) => c.record === p.record);
-    const holds = (s) => {
-      const [from, to = from] = String(s.lines || `1-${Infinity}`).split('-').map(Number);
-      return s.path === p.path && p.line >= from && p.line <= to;
-    };
+    const holds = (s) => s.path === p.path && (!s.lines || (p.line >= range(s.lines).from && p.line <= range(s.lines).to));
     if (!onRule.length) err(rec, `${at}.record`, `this evidence makes no claim on ${p.record}. Add the claim that line ${p.line} of ${p.path} supports, or name the record the line does support.`);
     else if (!onRule.some((c) => arr(sources).some((s) => holds(s) && store.restsOn(c, s)))) err(rec, `${at}.record`, `the claim on ${p.record} rests on no source that holds line ${p.line} of ${p.path}. Add line ${p.line} to the lines of a source the claim rests on, or cite it as a source and name that source in the claim's rests_on.`);
   });
 }
 
 function checkPathLines(map, evidence, seen, err) {
-  if (!evidence.length) return;
-  const files = store.readBlobs(map.source, [...new Set(evidence.flatMap((e) => e.paths.map((p) => `${e.commit}:${p.path}`)))]) || new Map();
+  const read = cited(map, evidence);
   for (const e of evidence) e.paths.forEach((p, i) => {
-    const text = files.get(`${e.commit}:${p.path}`);
+    const text = read.text(e, p.path);
     if (text === undefined || [...decisions(text, p.path), ...calls(text, p.path)].some((l) => l.line === p.line)) return;
     err(seen.get(e.id), `paths[${i}].line`, `line ${p.line} of ${p.path} at ${e.commit.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ${e.id}" to list the lines that do.`);
   });

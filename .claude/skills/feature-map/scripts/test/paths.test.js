@@ -4,7 +4,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { decisions, calls, procedures } = require('../lib/paths');
-const { read, edit, fmap, copy, repo, E } = require('../testing/harness');
+const { SCHEMA_VERSION } = require('../lib/store');
+const { read, write, edit, fmap, git, tmp, copy, repo, E, PLACEHOLDER } = require('../testing/harness');
 
 const source = (...lines) => lines.join('\n');
 
@@ -322,4 +323,223 @@ test('an entry of paths names a line that holds a decision or a call at the evid
   const { commit: base } = read(dir, SUBMIT);
   assert.notStrictEqual(base, head);
   assert.deepStrictEqual(errorsOn(dir, 'ev.order-service.submit'), [`paths[1].line: line 9 of ${SERVICE} at ${base.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ev.order-service.submit" to list the lines that do.`]);
+});
+
+function cites(dir, id, sources, rest = {}) {
+  write(dir, `${E}${id}.json`, {
+    schema_version: SCHEMA_VERSION, id, kind: 'evidence', type: 'source_trace', commit: git(dir, 'rev-parse', 'HEAD'), sources,
+    claims: [{ record: 'feat.supplier.suspend', claim: 'It is saved.' }], method: 'Read the source', observed_at: '2026-10-14T09:00:00Z', ...rest,
+  });
+}
+const listed = (dir, id) => [...fmap(dir, 'paths', id).out.matchAll(/^ +(\d+) {2}([^:]*): /gm)].map((m) => [Number(m[1]), m[2]]);
+const open = (...lines) => lines.map((line) => [line, 'NOT ACCOUNTED FOR']);
+
+const SAVE = source(
+  'if (process.env.OFF) process.exit();',
+  'function save(order) {',
+  '  if (!order) return null;',
+  '  const ok = check(order);',
+  '  return ok;',
+  '}',
+  'function check(order) {',
+  '  return order.total > 10 && order.open ? 1 : 0;',
+  '}',
+);
+function savingRepo() {
+  const r = repo();
+  fs.writeFileSync(path.join(r.dir, 'src/save.js'), SAVE);
+  fs.writeFileSync(path.join(r.dir, 'src/logo.js'), 'if (a) b();\0');
+  r.commit('a file that saves');
+  return r;
+}
+
+test('fmap paths prints the decision and call lines of the cited code by procedure, with what accounts for each, and exits 2 until all are', () => {
+  const { dir, base } = repo();
+  const entries = [entry(7, { record: 'flow.order.submit', means: 'An inactive supplier is refused.' }), entry(11, { technical: 'Names the status.' })];
+  edit(dir, SUBMIT, (e) => void (e.paths = entries));
+  const r = fmap(dir, 'paths', 'feat.order.submit');
+  assert.deepStrictEqual([r.code, r.out], [2, [
+    `${SERVICE} @${base.slice(0, 7)} submitOrder (lines 6-14)`,
+    "  7  flow.order.submit: if (!isSupplierActive(supplier)) throw new Error('SUPPLIER_NOT_ACTIVE')",
+    "  8  NOT ACCOUNTED FOR: if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER') (2 conditions)",
+    "  11  technical (Names the status.): order.status = total > APPROVAL_THRESHOLD ? 'pending_approval' : 'submitted'",
+    '',
+    '2 of 3 paths accounted for',
+    '',
+  ].join('\n')]);
+  const json = fmap(dir, 'paths', 'feat.order.submit', '--json');
+  assert.deepStrictEqual([json.code, JSON.parse(json.stdout)], [2, {
+    'ev.order-service.submit': [{ path: SERVICE, line: 8, text: "if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')" }],
+  }]);
+  edit(dir, SUBMIT, (e) => void (e.paths = [...entries, entry(8, { task: 'task.gone' })]));
+  const all = fmap(dir, 'paths', 'ev.order-service.submit');
+  assert.deepStrictEqual([all.code, all.out.trim().split('\n').pop()], [0, '3 of 3 paths accounted for']);
+  assert.deepStrictEqual(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout), {});
+  assert.deepStrictEqual(fmap(dir, 'paths', 'rule.supplier.active').code, 1);
+  fs.rmSync(path.join(dir, '.git'), { recursive: true });
+  assert.match(fmap(dir, 'paths', 'feat.order.submit').out, /^fmap paths reads the cited code from Git, and .* is not a Git repository\.\n$/);
+});
+
+test('a source brings in the whole of each procedure its lines touch, its lines alone outside one, and the whole file when it names neither', () => {
+  const { dir } = savingRepo();
+  const save = (rest) => ({ path: 'src/save.js', ...rest });
+  const rows = [
+    ['a line of a procedure', [save({ lines: '3' })], open(3, 4)],
+    ['lines that start above a procedure', [save({ lines: '1-3' })], open(1, 3, 4)],
+    ['a line outside a procedure', [save({ lines: '1' })], open(1)],
+    ['a procedure by name', [save({ symbol: 'check' })], open(8)],
+    ['a whole file', [save()], open(1, 3, 8)],
+    ['a call and the procedure it calls', [save({ lines: '3' }), save({ lines: '7' })], open(3, 8)],
+    ['a folder', [{ path: 'src', symbol: 'save' }], []],
+    ['a binary file', [{ path: 'src/logo.js' }], []],
+    ['a file Git does not hold', [{ path: 'src/gone.js' }], []],
+  ];
+  assert.deepStrictEqual(rows.map(([name, sources]) => {
+    cites(dir, 'ev.save.read', sources);
+    return [name, listed(dir, 'ev.save.read')];
+  }), rows.map(([name, , expected]) => [name, expected]));
+});
+
+test('an entry accounts for its line in all the evidence on the same records that read the same version of the file', () => {
+  const { dir, commit } = savingRepo();
+  const sources = [{ path: 'src/save.js', lines: '3' }];
+  cites(dir, 'ev.save.read', sources);
+  const technical = { path: 'src/save.js', line: 3, technical: 'a' };
+  const absent = { claims: [{ record: 'feat.supplier.suspend', claim: 'It does not check the date.', absence: true }] };
+  const rows = [
+    ['evidence that claims only an absence adds no line of its own, and its entries count', () => cites(dir, 'ev.save.too', [{ path: 'src/save.js' }], { ...absent, paths: [technical] }), [[3, 'technical (a)'], ...open(4)]],
+    ['evidence at a later commit with the same file', () => {
+      commit('map');
+      cites(dir, 'ev.save.too', sources, { paths: [technical] });
+    }, [[3, 'technical (a)'], ...open(4)]],
+    ['evidence at a later commit with another version of the file', () => {
+      fs.appendFileSync(path.join(dir, 'src/save.js'), '\n');
+      commit('a blank line');
+      cites(dir, 'ev.save.too', sources, { paths: [technical] });
+    }, open(3, 4)],
+    ['evidence on another record', () => cites(dir, 'ev.save.too', sources, { commit: read(dir, `${E}ev.save.read.json`).commit, paths: [technical], claims: [{ record: 'feat.supplier.register', claim: 'It is saved.' }] }), open(3, 4)],
+  ];
+  assert.deepStrictEqual(rows.map(([name, change]) => {
+    change();
+    return [name, listed(dir, 'ev.save.read')];
+  }), rows.map(([name, , expected]) => [name, expected]));
+});
+
+test('evidence of another repository is read from a checkout beside the source, and the paths it cannot read are named', () => {
+  const top = tmp();
+  const { dir: made } = repo();
+  const dir = path.join(top, 'app');
+  fs.cpSync(made, dir, { recursive: true });
+  const site = path.join(top, 'site');
+  const url = 'https://example.com/site.git';
+  fs.mkdirSync(path.join(site, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(site, 'src/save.js'), SAVE);
+  git(site, 'init', '-q');
+  git(site, 'remote', 'add', 'origin', url);
+  git(site, 'add', '-A');
+  git(site, 'commit', '-q', '-m', 'site');
+  const commit = git(site, 'rev-parse', 'HEAD');
+  const sources = [{ path: 'src/save.js', lines: '3' }];
+  const run = (rest) => {
+    cites(dir, 'ev.save.read', sources, { repository: url, commit, ...rest });
+    const r = fmap(dir, 'paths', 'ev.save.read');
+    return [r.code, r.out.split('\n').filter((l) => /^(WARNING|\d+ of|\S+ @)/.test(l))];
+  };
+  assert.deepStrictEqual(run(), [2, [`src/save.js @${commit.slice(0, 7)} of ${url} save (lines 2-6)`, '0 of 2 paths accounted for']]);
+  const other = 'https://example.com/other.git';
+  assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside ${dir} is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
+  assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} in ${site} does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
+});
+
+function tracing(dir) {
+  fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  const added = fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'trace', '--objective', 'Trace it', '--importance', '5');
+  assert.strictEqual(added.code, 0, added.out);
+  const id = added.out.match(/task\.[a-z0-9-]+/)[0];
+  assert.match(fmap(dir, 'task', 'next').out, new RegExp(`Claimed ${id}`));
+  return id;
+}
+const ACTIVE = E + 'ev.shared-rules.supplier-active.json';
+const SUBMITTING = '.feature-map/features/feat.order.submit.json';
+const accounted = [
+  entry(7, { record: 'flow.order.submit', means: 'An inactive supplier is refused.' }),
+  entry(8, { record: 'flow.order.submit', means: 'An order with no lines is refused.' }),
+  entry(11, { record: 'rule.order.approval-threshold', means: 'An order above the threshold waits for approval.' }),
+];
+function finishTrace(dir) {
+  edit(dir, SUBMIT, (e) => void (e.paths = accounted));
+  edit(dir, ACTIVE, (e) => void (e.claims[0].always = true));
+  edit(dir, SUBMITTING, (f) => void (f.entry_points[1].called_by = 'src/portal/routes.js, with the order in the body.'));
+}
+
+test('a trace task is not done while a cited decision is unaccounted for, a rule cites no condition, or an api entry point has no caller, and one refusal names them all', () => {
+  const { dir } = repo();
+  edit(dir, SUBMIT, (e) => void delete e.paths);
+  edit(dir, ACTIVE, (e) => void delete e.claims[0].always);
+  edit(dir, SUBMITTING, (f) => void delete f.entry_points[1].called_by);
+  const id = tracing(dir);
+  const refused = [
+    `${id} traces feat.order.submit, and is not finished.`,
+    '',
+    '3 lines of the cited code decide something, and nothing accounts for them:',
+    `- ${SERVICE}:7  if (!isSupplierActive(supplier)) throw new Error('SUPPLIER_NOT_ACTIVE')`,
+    `- ${SERVICE}:8  if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')`,
+    `- ${SERVICE}:11  order.status = total > APPROVAL_THRESHOLD ? 'pending_approval' : 'submitted'`,
+    'Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths feat.order.submit lists every line, and fmap paths feat.order.submit --json prints entries to complete.',
+    '',
+    '1 rule cites no line that decides anything, so nothing shows when it applies: rule.supplier.active.',
+    'Cite the line that tests the condition as a source the claim on the rule rests on. When the rule holds on every path, run fmap set <evidence id> claims.<n>.always true --json.',
+    '',
+    '1 entry point of type api does not say what calls it: entry.order.submit.api.',
+    'Search for its callers, then run fmap set feat.order.submit entry_points.<entry point id>.called_by "<what calls it, and with which values, or what you searched when nothing does>".',
+    '',
+  ].join('\n');
+  const done = (...args) => { const r = fmap(dir, 'task', 'done', id, '--done', 'Traced it', ...args); return [r.code, r.out]; };
+  assert.deepStrictEqual(done(), [1, refused]);
+  assert.deepStrictEqual(done('--force'), [1, refused]);
+  assert.match(fmap(dir, 'task', 'set', id, '--state', 'complete').out, new RegExp(`Finish it with "fmap task done ${id}"`));
+  finishTrace(dir);
+  assert.match(done()[1], new RegExp(`^${id} is complete`));
+});
+
+test('closing a trace task holds a described feature to its paths and conditions, and a discovered one to neither', () => {
+  const { dir } = repo();
+  edit(dir, SUBMIT, (e) => void delete e.paths);
+  edit(dir, SUBMITTING, (f) => void delete f.entry_points[1].called_by);
+  const id = fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'trace', '--objective', 'Trace it').out.match(/task\.[a-z0-9-]+/)[0];
+  const close = () => fmap(dir, 'task', 'close', id, '--done', 'Traced it');
+  const refused = close();
+  assert.deepStrictEqual([refused.code, /3 lines of the cited code/.test(refused.out), /entry point/.test(refused.out)], [1, true, false]);
+  edit(dir, SUBMITTING, (f) => void (f.knowledge.assessment = 'discovered'));
+  assert.strictEqual(close().code, 0);
+});
+
+test('a rule shows its condition when a source one claim rests on holds a decision, when a claim says it always holds, or when its code cannot be read', () => {
+  const dir = path.join(tmp(), 'app');
+  fs.cpSync(repo().dir, dir, { recursive: true });
+  finishTrace(dir);
+  const id = tracing(dir);
+  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it');
+  const rows = [
+    ['the source its claim rests on holds a decision', { rests_on: ['submitOrder'] }, true],
+    ['the source its claim rests on holds none', { rests_on: ['APPROVAL_THRESHOLD'] }, false],
+    ['its claim says it always holds', { rests_on: ['APPROVAL_THRESHOLD'], always: true }, true],
+    ['its one claim is of an absence', { absence: true }, true],
+  ];
+  assert.deepStrictEqual(rows.map(([name, rest]) => {
+    edit(dir, SUBMIT, (e) => {
+      e.claims[2] = { record: e.claims[2].record, claim: e.claims[2].claim, ...rest };
+      e.paths = accounted.slice(0, 2);
+    });
+    const { out } = done();
+    assert.match(out, /1 line of the cited code decides something/, `${name}: ${out}`);
+    return [name, !/cites no line that decides anything/.test(out)];
+  }), rows.map(([name, , shown]) => [name, shown]));
+  const other = 'https://example.com/other.git';
+  edit(dir, SUBMIT, (e) => {
+    e.claims[2] = { record: e.claims[2].record, claim: e.claims[2].claim, rests_on: ['APPROVAL_THRESHOLD'] };
+    e.repository = other;
+  });
+  const unread = done();
+  assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside ${dir} is a checkout of ${other}.`]]);
 });
