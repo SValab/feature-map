@@ -243,6 +243,8 @@ When the list shows a line with several conditions, read each condition by itsel
 
 The list comes from the words and symbols that mark a decision, so it misses a decision made in a query's filter, a database trigger, or a lookup table. Add those decisions to the workflow or rules yourself.
 
+When `fmap paths` says that it finds only some of the decisions in a kind of code, its count proves little. Read each whole procedure this feature passes through, from its first line to its last, and cite all of it. Record each decision you find there, whether or not the list shows it. Tell the second reader which files these are.
+
 ### Find handovers
 
 A handover is work that one feature finishes and another feature takes up, such as an approved requisition that becomes a purchase order. The manual shows it on the task pages of both features, as "What comes next" and "Before this", and on the area pages when it passes between areas.

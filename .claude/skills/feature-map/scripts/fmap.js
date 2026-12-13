@@ -12,7 +12,7 @@ const frontier = require('./lib/frontier');
 const sync = require('./lib/sync');
 const { coverage } = require('./lib/coverage');
 const { impact } = require('./lib/impact');
-const { survey, recordsOf, unchecked, leftOut } = require('./lib/paths');
+const { survey, recordsOf, unchecked, leftOut, inPart } = require('./lib/paths');
 const migration = require('./lib/migrate');
 const releases = require('./lib/release');
 const handovers = require('./lib/handovers');
@@ -926,7 +926,7 @@ const commands = {
     const traced = kind === 'evidence' && graph.liveEvidence(map).includes(data) && data.type === 'source_trace';
     if (kind !== 'feature' && !traced) throw new Stop('Usage: fmap paths <feature id or evidence id> [--json]. The evidence is a source_trace that no later evidence supersedes.');
     if (!map.head()) throw new Stop(`fmap paths reads the cited code from Git, and ${map.source} is not a Git repository.`);
-    const { paths, skipped, outside } = survey(map, traced ? arr(data.claims).map((c) => c.record) : recordsOf(map, data.id));
+    const { paths, skipped, outside, partly } = survey(map, traced ? arr(data.claims).map((c) => c.record) : recordsOf(map, data.id));
     const mine = paths.filter((p) => !traced || p.evidence.includes(data.id));
     const left = mine.filter((p) => !p.entry);
     const warn = opt.json ? console.error : say;
@@ -950,6 +950,7 @@ const commands = {
     for (const s of skipped.filter((x) => !traced || x.evidence === data.id)) warn(`WARNING ${unchecked(s)}`);
     if (!opt.json) say(`${mine.length - left.length} of ${mine.length} paths accounted for`);
     for (const o of outside.filter((x) => !traced || x.evidence.includes(data.id))) warn(leftOut(o));
+    for (const line of inPart(partly.filter((x) => !traced || x.evidence.includes(data.id)))) warn(line);
   },
 
   explore() {

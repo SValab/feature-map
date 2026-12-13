@@ -3,7 +3,7 @@ const fs = require('fs');
 const { Stop, arr, dataOf, kindOf, live, of, restsOn } = require('./store');
 const { stableHash } = require('./hash');
 const { liveEvidence, resolve } = require('./graph');
-const { cited, decidingLine, leftOut, recordsOf, survey, traces, unchecked } = require('./paths');
+const { cited, decidingLine, inPart, leftOut, readInPart, recordsOf, survey, traces, unchecked } = require('./paths');
 const { plural, cut } = require('./prose');
 
 const SHOWN = 40;
@@ -35,7 +35,7 @@ function pathsLeft(map, task) {
 function rulesWithNoCondition(map, records) {
   const evidence = traces(map).filter((e) => arr(e.claims).some((c) => records.includes(c.record)));
   const read = cited(map, evidence);
-  const shows = (e, c) => c.always || decidingLine(read, e, c) || arr(e.sources).some((s) => restsOn(c, s) && read.unread(e, s.path));
+  const shows = (e, c) => c.always || decidingLine(read, e, c) || arr(e.sources).some((s) => restsOn(c, s) && (readInPart(s.path) || read.unread(e, s.path)));
   return records.filter((id) => kindOf(map, id, 'rule')).filter((id) => {
     const claims = evidence.flatMap((e) => arr(e.claims).filter((c) => c.record === id && !c.absence).map((c) => [e, c]));
     return claims.length && !claims.some(([e, c]) => shows(e, c));
@@ -68,7 +68,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
   const judging = closing || unseconded ? [] : traced.filter((r) => r === id || savedSince(r));
   const unjudged = judging.filter((r) => !judged.has(r));
   const reworded = judging.filter((r) => judged.get(r) && judged.get(r) !== wordsOf(map, r));
-  const { paths, skipped, outside } = survey(map, records);
+  const { paths, skipped, outside, partly } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
   const rules = rulesWithNoCondition(map, records);
   const unexplained = closing ? [] : arr(feature.entry_points).filter((e) => e.type === 'api' && !e.called_by).map((e) => e.id);
@@ -86,6 +86,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
     !paths.length && !noPaths && [
       'The cited code holds no line that decides anything, so there is no path to account for.',
       ...skipped.map((s) => `- ${s.evidence}: ${s.reason}`),
+      ...inPart(partly).map((s) => `- ${s}`),
       'Cite the code that decides what happens. When none of the code does, run the command again with --no-paths "<why the code decides nothing>".',
     ],
     rules.length && [
@@ -107,7 +108,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
     ],
   ].filter(Boolean);
   if (problems.length) throw new Stop([`${task.id} traces ${id}, and is not finished.`, ...problems.map((p) => p.join('\n'))].join('\n\n'));
-  return [...skipped.map(unchecked), ...outside.map(leftOut)];
+  return [...skipped.map(unchecked), ...outside.map(leftOut), ...inPart(partly)];
 }
 
 module.exports = { tracedFeature, wordsOf, pathsLeft, entriesNaming, refuseNamed, refuseUntraced };

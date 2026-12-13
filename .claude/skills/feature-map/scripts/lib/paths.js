@@ -402,6 +402,8 @@ function inSql(code) {
 
 const PROCEDURES = { vb: inVb, js: inBraces, c: inBraces, php: inBraces, py: inPython, sql: inSql };
 
+const readInPart = (file) => !NO_CODE.test(file) && !PROCEDURES[languageOf(file)];
+
 const remembered = (read) => {
   const seen = new Map();
   return (text, file) => {
@@ -606,11 +608,13 @@ function survey(map, records) {
     const reached = [...scopes.flatMap((s) => s.ranges), ...procedures(text, file)];
     return { path: file, count: decisions(text, file).filter((d) => !within(reached, d.line)).length, evidence: scopes.filter((s) => s.loose).map((s) => s.evidence) };
   }).filter((o) => o.count && o.evidence.length);
-  return { paths, skipped, outside };
+  const partly = [...files.values()].filter((f) => f.scopes.length && readInPart(f.path)).map((f) => ({ path: f.path, evidence: f.scopes.map((s) => s.evidence) }));
+  return { paths, skipped, outside, partly };
 }
 
 const unchecked = (s) => `${s.evidence}: its paths were not checked. ${s.reason}`;
 const leftOut = (o) => `${o.path}: ${plural(o.count, 'more decision')} ${o.count === 1 ? 'sits' : 'sit'} outside the cited lines and outside any procedure.`;
+const inPart = (files) => (files.length ? [`${[...new Set(files.map((f) => f.path))].join(', ')}: fmap finds only some of the decisions in this kind of code, and only in the lines you cite. Read each whole procedure yourself, cite all of it, and record what each decision does.`] : []);
 
 function recordsOf(map, feature) {
   const d = dataOf(map, feature);
@@ -624,4 +628,4 @@ function surveyFeatures(map) {
   return of(map, 'feature').filter((f) => live(f) && (f.knowledge || {}).assessment !== 'discovered').map((f) => ({ feature: f.id, ...survey(map, recordsOf(map, f.id)) }));
 }
 
-module.exports = { decisions, procedures, calls, pathAt, cited, range, decidingLine, traces, survey, surveyFeatures, recordsOf, unchecked, leftOut };
+module.exports = { decisions, procedures, calls, pathAt, cited, range, decidingLine, traces, survey, surveyFeatures, recordsOf, readInPart, unchecked, leftOut, inPart };

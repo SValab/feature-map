@@ -1,4 +1,5 @@
 'use strict';
+const path = require('path');
 const store = require('./store');
 const { arr, of, openDiscrepancy } = store;
 const { liveEvidence } = require('./graph');
@@ -6,6 +7,7 @@ const frontier = require('./frontier');
 const sync = require('./sync');
 const { trust, TRUST } = require('./action');
 const { surveyFeatures, leftOut } = require('./paths');
+const { andList } = require('./prose');
 
 const CLASSIFYING = ['domain', 'capability', 'module'];
 const SEVERITY = ['critical', 'high', 'medium', 'low'];
@@ -49,9 +51,11 @@ function concerns(cx, tasks) {
 function unaccounted(cx) {
   const surveys = surveyFeatures(cx.map);
   const lines = surveys.map(({ feature, paths }) => [feature, paths.filter((p) => !p.entry).length, paths.length]).filter(([, n]) => n);
+  const endings = [...new Set(surveys.flatMap((s) => s.partly.map((f) => path.extname(f.path) || path.basename(f.path))))].sort();
   return [
     ...lines.map(([id, n, m]) => `${cx.label(id)}: ${n} of ${m} paths in the cited code are not accounted for.`),
     ...surveys.flatMap((s) => s.outside.map((o) => `${cx.label(s.feature)}: ${leftOut(o)}`)),
+    ...(endings.length ? [`Files ending in ${andList(endings)}: fmap finds only some of their decisions, so paths can be missing from this list.`] : []),
     ...new Set(surveys.flatMap((s) => s.skipped.map((x) => `Not checked: ${x.reason}`))),
   ];
 }

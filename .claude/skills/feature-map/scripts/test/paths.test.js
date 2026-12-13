@@ -912,6 +912,35 @@ test('lines cited outside any procedure say how many more decisions the file hol
   assert.deepStrictEqual(done.split('\n').filter((l) => l.includes('page.asp: ')), [`WARNING ${more('2 more decisions sit')}`]);
 });
 
+test('code in a language the scanner reads in part says so, in fmap paths, when the trace is done, and in the coverage report, and a rule may rest on it', () => {
+  const { dir, commit } = repo();
+  fs.writeFileSync(path.join(dir, 'src/pay.swift'), source('func pay(o: Order) throws {', '  guard o.total <= 100 else { throw Big }', '}'));
+  fs.writeFileSync(path.join(dir, 'src/pay.py'), source('def pay(o):', '    return o.total'));
+  const at = commit('two payments');
+  const id = tracing(dir);
+  finishTrace(dir);
+  const pay = (ending) => {
+    edit(dir, SUBMIT, (e) => {
+      e.commit = at;
+      e.sources = [...e.sources.filter((s) => s.symbol !== 'pay'), { path: `src/pay.${ending}`, symbol: 'pay', lines: '1-2' }];
+      e.claims[2].rests_on = ['pay'];
+      e.paths = [...accounted.slice(0, 2), entry(11, { technical: 'a' })];
+    });
+    return fmap(dir, 'paths', 'feat.order.submit').out.split(' paths accounted for\n')[1].trim();
+  };
+  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test').out;
+  const partly = 'src/pay.swift: fmap finds only some of the decisions in this kind of code, and only in the lines you cite. Read each whole procedure yourself, cite all of it, and record what each decision does.';
+  const section = () => fmap(dir, 'coverage').out.split('## Paths not accounted for\n\n')[1].split('\n\n## ')[0];
+  assert.strictEqual(pay('py'), '');
+  assert.doesNotMatch(section(), /only some of the decisions/);
+  assert.match(done(), /1 rule cites no line that decides anything/);
+  assert.strictEqual(pay('swift'), partly);
+  assert.match(section(), /^- Files ending in \.swift: fmap finds only some of their decisions, so paths can be missing from this list\.$/m);
+  const out = done();
+  assert.match(out, new RegExp(`${id} is complete`));
+  assert.deepStrictEqual(out.split('\n').filter((l) => l.includes('pay.swift')), [`WARNING ${partly}`]);
+});
+
 test('the coverage report counts the lines of each described feature that nothing accounts for, and names each repository it could not read', () => {
   const dir = path.join(tmp(), 'app');
   fs.cpSync(repo().dir, dir, { recursive: true });
