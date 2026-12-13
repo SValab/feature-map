@@ -766,8 +766,11 @@ test('a trace task waits for a verdict on its feature and on each rule and workf
   assert.match(run('done', id)[1], /\n1 record waits for a second reader: feat\.order\.submit\.\nHave an agent/, 'what the map knows of the record is not its words');
   edit(dir, RULE, (d) => void (d.statement = `${d.statement} Always.`));
   assert.match(run('done', id)[1], /\n1 record changed after its verdict, so that verdict no longer counts: rule\.supplier\.active\.\nHave an agent/);
+  verdict('feat.order.submit', 'holds', '--note', 'An order of exactly 10 000 is submitted, order-service.js:11.');
+  edit(dir, SUBMITTING, (f) => void (f.summary = 'A supplier sends an order.'));
+  assert.match(run('done', id)[1], /\n2 records changed after their verdicts, so those verdicts no longer count: feat\.order\.submit, rule\.supplier\.active\.\nHave an agent/);
   verdict('rule.supplier.active', 'corrected', '--note', 'A blank status is refused, rules.js:5.');
-  assert.doesNotMatch(run('done', id)[1], /changed after/);
+  assert.match(run('done', id)[1], /\n1 record changed after its verdict, so that verdict no longer counts: feat\.order\.submit\.\nHave an agent/);
   run('set', id, '--state', 'queued');
   assert.ok(!('verdicts' in held()), 'a released task starts again');
   run('next');

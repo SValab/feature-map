@@ -102,7 +102,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
     ],
     (unjudged.length || reworded.length) && [
       ...(unjudged.length ? [`${plural(unjudged.length, 'record waits', 'records wait')} for a second reader: ${unjudged.join(', ')}.`] : []),
-      ...(reworded.length ? [`${plural(reworded.length, 'record')} changed after its verdict, so that verdict no longer counts: ${reworded.join(', ')}.`] : []),
+      ...(reworded.length ? [`${plural(reworded.length, 'record changed after its verdict, so that verdict no longer counts', 'records changed after their verdicts, so those verdicts no longer count')}: ${reworded.join(', ')}.`] : []),
       `Have an agent that did not write them try to break each, as protocols/second-reader.md says. Record what it found with fmap task verdict ${task.id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>". When nobody else can read them, complete the task with --no-second-reader "<why>".`,
     ],
   ].filter(Boolean);
