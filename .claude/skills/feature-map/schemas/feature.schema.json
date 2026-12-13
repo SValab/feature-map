@@ -52,6 +52,7 @@
           "id": { "type": "string", "pattern": "^entry\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
           "type": { "enum": ["ui", "api", "job", "schedule", "message", "event", "integration", "file_import", "cli", "other"] },
           "description": { "type": "string" },
+          "called_by": { "type": "string", "minLength": 1, "description": "For agents only: what calls this entry point and with which values, or what was searched when nothing that calls it was found. The manual never shows it." },
           "screen": { "type": "string", "description": "For agents only: how to reach and drive this entry point on screen, such as the menu path, the form, and the button. The manual never shows it." }
         }
       }

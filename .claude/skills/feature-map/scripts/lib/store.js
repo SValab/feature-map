@@ -202,6 +202,30 @@ function git(root, ...args) {
   }
 }
 
+// Reads many "<commit>:<path>" blobs with one git process. Folders and missing paths are left out.
+function readBlobs(root, specs) {
+  let out;
+  try {
+    out = execFileSync('git', ['-C', root, 'cat-file', '--batch'], { input: specs.join('\n') + '\n', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
+  } catch {
+    return null;
+  }
+  const files = new Map();
+  let pos = 0;
+  for (const spec of specs) {
+    const eol = out.indexOf(10, pos);
+    if (eol < 0) break;
+    const header = out.toString('utf8', pos, eol).split(' ');
+    pos = eol + 1;
+    // A missing object prints "<spec> missing", and a spec may hold spaces.
+    if (header.at(-1) === 'missing' || header.length !== 3) continue;
+    const size = Number(header[2]);
+    if (header[1] === 'blob') files.set(spec, out.toString('utf8', pos, pos + size));
+    pos += size + 1;
+  }
+  return files;
+}
+
 const revParse = (root, rev) => git(root, 'rev-parse', '--verify', `${rev}^{commit}`);
 const head = (root) => revParse(root, 'HEAD');
 const now = () => new Date().toISOString();
@@ -225,4 +249,4 @@ const symbolIn = (symbol) => {
 const names = (source, restsOnEntry) => (source.symbol ? restsOnEntry === source.symbol || restsOnEntry === `${source.path}:${source.symbol}` : restsOnEntry === source.path);
 const restsOn = (c, s) => !arr(c.rests_on).length || c.rests_on.some((n) => names(s, n));
 
-module.exports = { SCHEMA_VERSION, Stop, KINDS, ENTITY_KINDS, READER_KINDS, CLAIMABLE, arr, stepsById, live, openDiscrepancy, findRoot, readJson, writeText, writeJson, lock, sourceOf, load, of, dataOf, kindOf, workflowsOf, put, saveManifest, git, revParse, head, now, day, ignored, symbolIn, names, restsOn };
+module.exports = { SCHEMA_VERSION, Stop, KINDS, ENTITY_KINDS, READER_KINDS, CLAIMABLE, arr, stepsById, live, openDiscrepancy, findRoot, readJson, writeText, writeJson, lock, sourceOf, load, of, dataOf, kindOf, workflowsOf, put, saveManifest, git, readBlobs, revParse, head, now, day, ignored, symbolIn, names, restsOn };

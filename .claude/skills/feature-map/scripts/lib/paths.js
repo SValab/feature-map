@@ -334,22 +334,25 @@ function inSql(code) {
 
 const PROCEDURES = { vb: inVb, js: inBraces, c: inBraces, php: inBraces, py: inPython, sql: inSql };
 
-const scans = new Map();
-function scan(text, path) {
-  const key = `${path}\0${text}`;
-  if (scans.has(key)) return scans.get(key);
+const remembered = (read) => {
+  const seen = new Map();
+  return (text, path) => {
+    if (!seen.has(text)) seen.set(text, {});
+    return (seen.get(text)[path] ||= read(text, path));
+  };
+};
+
+const scan = remembered((text, path) => {
   const starts = lineStarts(text);
-  const parts = layers(text, path).map(({ language, code }) => ({
+  return layers(text, path).map(({ language, code }) => ({
     language,
     code,
     statements: statements(code, language).map((s) => ({ ...s, line: lineAt(starts, s.from), said: () => said(text.slice(s.from, s.to)) })),
     procedures: (PROCEDURES[language] || (() => []))(code, language).map((p) => ({ name: p.name, from: lineAt(starts, p.from), to: lineAt(starts, p.to - 1) })),
   }));
-  scans.set(key, parts);
-  return parts;
-}
+});
 
-function decisions(text, path) {
+const decisions = remembered((text, path) => {
   const found = new Map();
   for (const { language, code, statements: list } of scan(text, path)) {
     for (const s of list) {
@@ -360,7 +363,7 @@ function decisions(text, path) {
     }
   }
   return [...found.values()].sort((a, b) => a.line - b.line);
-}
+});
 
 const procedures = (text, path) => scan(text, path).flatMap((part) => part.procedures).sort((a, b) => a.from - b.from || b.to - a.to);
 
@@ -376,7 +379,7 @@ function isCall(language, before, name, after, owners) {
   return language === 'js' && /^[A-Z]/.test(name) && before.endsWith('<');
 }
 
-function calls(text, path) {
+const calls = remembered((text, path) => {
   const decided = decisions(text, path);
   const found = new Map();
   for (const { language, code, statements: list, procedures: declared } of scan(text, path)) {
@@ -394,6 +397,6 @@ function calls(text, path) {
     }
   }
   return [...found.values()].sort((a, b) => a.line - b.line);
-}
+});
 
 module.exports = { decisions, procedures, calls };

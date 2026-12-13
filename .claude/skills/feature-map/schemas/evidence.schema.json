@@ -63,7 +63,25 @@
           "aspect": { "enum": ["implemented", "intended", "classification"] },
           "rests_on": { "description": "The sources this claim rests on, each named by its symbol, by path:symbol when two sources share the symbol, or by its path when the source has no symbol. Sync flags the claim's record only when one of those sources changes. Without it, or when it is empty, the claim rests on every source.", "type": "array","items": { "type": "string", "minLength": 1 } },
           "absence": { "description": "True when the claim says something is missing, such as a check the code does not make.", "type": "boolean" },
+          "always": { "description": "True when the claim is on a rule that holds on every path, so the code it rests on tests no condition.", "type": "boolean" },
           "assumption": { "description": "What the claim takes for granted without reading it, or infers from a source that does not state it, such as which file a template named in code comes from. fmap coverage lists it among the limitations of the claimed record.", "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "paths": {
+      "description": "One entry for each line of the cited code that decides something, or calls a procedure that does. An entry says what accounts for the line: record, with means, for the record that describes the path; task for the open task that will; or technical, the reason the path means nothing to the business. fmap paths lists the lines.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line"],
+        "properties": {
+          "path": { "description": "The path of one of the sources.", "type": "string", "pattern": "^[^\\\\]+$" },
+          "line": { "description": "The line the decision or the call starts on, numbered as at the evidence commit.", "type": "integer", "minimum": 1 },
+          "record": { "$ref": "common.schema.json#/$defs/ref" },
+          "means": { "description": "What happens on this path, in the business's words. Goes with record.", "$ref": "common.schema.json#/$defs/text" },
+          "task": { "$ref": "common.schema.json#/$defs/ref" },
+          "technical": { "$ref": "common.schema.json#/$defs/text" }
         }
       }
     },

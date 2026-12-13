@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
 const { decisions, calls, procedures } = require('../lib/paths');
+const { read, edit, fmap, copy, repo, E } = require('../testing/harness');
 
 const source = (...lines) => lines.join('\n');
 
@@ -275,4 +278,48 @@ test('a call line names the procedure of the same file it calls, when that proce
     rows.map(([name, path, text]) => [name, calls(text, path).map((c) => [c.line, c.call])]),
     rows.map(([name, , , expected]) => [name, expected]),
   );
+});
+
+const SUBMIT = E + 'ev.order-service.submit.json';
+const SERVICE = 'src/orders/order-service.js';
+const entry = (line, rest) => ({ path: SERVICE, line, ...rest });
+const errorsOn = (dir, id) => fmap(dir, 'validate').out.split('\n').filter((l) => l.startsWith('ERROR') && l.includes(`/${id}.json: `)).map((l) => l.slice(l.indexOf('.json: ') + 7));
+
+test('each entry of paths names a line of a cited file once, and one thing that accounts for it', () => {
+  const dir = copy();
+  const threshold = 'rule.order.approval-threshold';
+  const means = 'An order above the threshold waits for approval.';
+  const rows = [
+    ['a task that fmap compact deleted', [entry(7, { task: 'task.gone' }), entry(8, { technical: 'Guards an empty list.' })], []],
+    ['a rule whose claim rests on the line', [entry(11, { record: threshold, means })], []],
+    ['nothing that accounts for it', [entry(7)], ['paths[0]: give exactly one of record, the record that describes the path, task, the open task that will, or technical, why the path means nothing to the business.']],
+    ['two things', [entry(7, { task: 'task.gone', technical: 'Guards an empty list.' })], ['paths[0]: give exactly one of record, the record that describes the path, task, the open task that will, or technical, why the path means nothing to the business.']],
+    ['no such record', [entry(7, { record: 'flow.nope', means })], ['paths[0].record: "flow.nope" does not exist. Create the record or correct the id.']],
+    ['a record no evidence can claim', [entry(7, { record: 'ev.order-service.submit', means })], [/^paths\[0\]\.record: "ev\.order-service\.submit" is a evidence; this place takes a /]],
+    ['a record with no meaning', [entry(11, { record: threshold })], [`paths[0].means: say in one sentence what happens on this path, as ${threshold} describes it.`]],
+    ['one line twice', [entry(7, { technical: 'a' }), entry(7, { technical: 'b' })], [`paths[1]: repeats line 7 of ${SERVICE}, which paths[0] accounts for. Delete one of them.`]],
+    ['a file no source cites', [{ path: 'src/shared/rules.js', line: 4, technical: 'a' }], ['paths[0].path: no source of this evidence cites src/shared/rules.js. Correct the path, or add the source the line is in.']],
+    ['a rule the evidence does not claim', [entry(7, { record: 'rule.supplier.active', means })], [`paths[0].record: this evidence makes no claim on rule.supplier.active. Add the claim that line 7 of ${SERVICE} supports, or name the record the line does support.`]],
+  ];
+  const wrong = rows.map(([name, paths, expected]) => {
+    edit(dir, SUBMIT, (e) => void (e.paths = paths));
+    const got = errorsOn(dir, 'ev.order-service.submit');
+    return got.length === expected.length && expected.every((x, i) => (x instanceof RegExp ? x.test(got[i]) : x === got[i])) ? null : { name, got };
+  });
+  assert.deepStrictEqual(wrong.filter(Boolean), []);
+  edit(dir, SUBMIT, (e) => {
+    e.claims[2].rests_on = ['APPROVAL_THRESHOLD'];
+    e.paths = [entry(11, { record: threshold, means })];
+  });
+  assert.deepStrictEqual(errorsOn(dir, 'ev.order-service.submit'), [`paths[0].record: the claim on ${threshold} rests on no source that holds line 11 of ${SERVICE}. Add line 11 to the lines of a source the claim rests on, or cite it as a source and name that source in the claim's rests_on.`]);
+});
+
+test('an entry of paths names a line that holds a decision or a call at the evidence commit', () => {
+  const { dir, commit } = repo();
+  edit(dir, SUBMIT, (e) => void (e.paths = [entry(7, { technical: 'a' }), entry(9, { technical: 'b' })]));
+  fs.writeFileSync(path.join(dir, SERVICE), '');
+  const head = commit('the code went away');
+  const { commit: base } = read(dir, SUBMIT);
+  assert.notStrictEqual(base, head);
+  assert.deepStrictEqual(errorsOn(dir, 'ev.order-service.submit'), [`paths[1].line: line 9 of ${SERVICE} at ${base.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ev.order-service.submit" to list the lines that do.`]);
 });

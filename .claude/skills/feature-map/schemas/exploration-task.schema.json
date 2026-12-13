@@ -42,6 +42,23 @@
     "state": { "enum": ["queued", "scoped", "tracing", "verifying", "reconciled", "complete", "blocked", "needs_review"] },
     "resume_state": { "enum": ["queued", "scoped", "tracing", "verifying", "reconciled"] },
     "stop_reason": { "type": ["string", "null"] },
+    "claimed_at": { "description": "When fmap task next claimed the task. The evidence of a trace task counts as its work only when it was saved since.", "$ref": "common.schema.json#/$defs/timestamp" },
+    "verdicts": {
+      "description": "What a second reader found on each record of a trace task, written by fmap task verdict.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record", "verdict", "note", "read_at"],
+        "properties": {
+          "record": { "$ref": "common.schema.json#/$defs/ref" },
+          "verdict": { "enum": ["holds", "corrected", "doubtful"] },
+          "note": { "description": "The case tried, and the code that settles it.", "$ref": "common.schema.json#/$defs/text" },
+          "read_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+        }
+      }
+    },
+    "no_second_reader": { "description": "Why the trace task was completed with no second reader.", "$ref": "common.schema.json#/$defs/text" },
     "source_revision": { "$ref": "common.schema.json#/$defs/commit" },
     "dedup_key": { "$ref": "common.schema.json#/$defs/text" },
     "completed_steps": { "$ref": "common.schema.json#/$defs/texts" },

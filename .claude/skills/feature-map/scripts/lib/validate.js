@@ -1,6 +1,5 @@
 'use strict';
 // Deterministic checks over the whole map. Every message names the file, the place, and the fix.
-const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
@@ -12,6 +11,7 @@ const { stageOf } = require('./split');
 const { settingKind, conditionSets, conditionWords } = require('./settings');
 const { impossibleMoves } = require('./state-machine');
 const { systems } = require('./works-with');
+const { decisions, calls } = require('./paths');
 
 // The evidence types that can back each assessment.
 const SUPPORT = {
@@ -280,6 +280,7 @@ function validateMap(map) {
     if (arr(d.claims).length && arr(d.claims).every((c) => arr(c.rests_on).length) && live.some((e) => e.id === d.id)) arr(d.sources).forEach((s, i) => {
       if (!d.claims.some((c) => c.rests_on.some((n) => store.names(s, n)))) warn(rec, `sources[${i}]`, `no claim rests on ${s.symbol || s.path}, so a change to it flags no record. Name its ${s.symbol ? 'symbol' : 'path'} in the rests_on of each claim that rests on it, or take the source out.`);
     });
+    checkPaths(rec, seen, ref, err);
     // A change anywhere in a long range flags every record whose claims rest on it, even a cosmetic edit.
     // ponytail: a fixed length. Lower it if broad ranges still flag records that a change could not alter.
     const LONG = 60;
@@ -306,6 +307,8 @@ function validateMap(map) {
   }
 
   checkSourceLocations(map, live.filter((e) => e.commit && (arr(e.sources).some((s) => s.lines || s.symbol) || arr(e.claims).some((c) => c.absence))), good, err, warn);
+
+  checkPathLines(map, live.filter((e) => e.commit && arr(e.paths).length), seen, err);
 
   // Quality claims must be backed.
   const head = map.source ? map.head() : null;
@@ -431,7 +434,7 @@ function checkSourceLocations(map, evidence, good, err, warn) {
   const absent = (e) => arr(e.claims).some((c) => c.absence);
   const wanted = [...new Set(evidence.flatMap((e) => e.sources.filter((s) => s.lines || s.symbol || absent(e)).map((s) => `${e.commit}:${s.path}`)))];
   if (!wanted.length) return;
-  const files = readBlobs(map.source, wanted);
+  const files = store.readBlobs(map.source, wanted);
   if (!files) return;
   const byId = new Map(good.map((r) => [r.data.id, r]));
   for (const e of evidence) {
@@ -473,28 +476,37 @@ function checkSourceLocations(map, evidence, good, err, warn) {
   }
 }
 
-// Reads many "<commit>:<path>" blobs with one git process. Folders and missing paths are left out.
-function readBlobs(root, specs) {
-  let out;
-  try {
-    out = execFileSync('git', ['-C', root, 'cat-file', '--batch'], { input: specs.join('\n') + '\n', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'ignore'] });
-  } catch {
-    return null;
-  }
-  const files = new Map();
-  let pos = 0;
-  for (const spec of specs) {
-    const eol = out.indexOf(10, pos);
-    if (eol < 0) break;
-    const header = out.toString('utf8', pos, eol).split(' ');
-    pos = eol + 1;
-    // A missing object prints "<spec> missing", and a spec may hold spaces.
-    if (header.at(-1) === 'missing' || header.length !== 3) continue;
-    const size = Number(header[2]);
-    if (header[1] === 'blob') files.set(spec, out.toString('utf8', pos, pos + size));
-    pos += size + 1;
-  }
-  return files;
+function checkPaths(rec, seen, ref, err) {
+  const { paths, sources, claims } = rec.data;
+  const first = new Map();
+  arr(paths).forEach((p, i) => {
+    const at = `paths[${i}]`;
+    if (['record', 'task', 'technical'].filter((k) => k in p).length !== 1) err(rec, at, 'give exactly one of record, the record that describes the path, task, the open task that will, or technical, why the path means nothing to the business.');
+    const key = `${p.path}:${p.line}`;
+    if (first.has(key)) err(rec, at, `repeats line ${p.line} of ${p.path}, which paths[${first.get(key)}] accounts for. Delete one of them.`);
+    else first.set(key, i);
+    if (!arr(sources).some((s) => s.path === p.path)) err(rec, `${at}.path`, `no source of this evidence cites ${p.path}. Correct the path, or add the source the line is in.`);
+    if (!p.record || !ref(rec, `${at}.record`, p.record, CLAIMABLE)) return;
+    if (!p.means) err(rec, `${at}.means`, `say in one sentence what happens on this path, as ${p.record} describes it.`);
+    if (seen.get(p.record).kind !== 'rule') return;
+    const onRule = claims.filter((c) => c.record === p.record);
+    const holds = (s) => {
+      const [from, to = from] = String(s.lines || `1-${Infinity}`).split('-').map(Number);
+      return s.path === p.path && p.line >= from && p.line <= to;
+    };
+    if (!onRule.length) err(rec, `${at}.record`, `this evidence makes no claim on ${p.record}. Add the claim that line ${p.line} of ${p.path} supports, or name the record the line does support.`);
+    else if (!onRule.some((c) => arr(sources).some((s) => holds(s) && store.restsOn(c, s)))) err(rec, `${at}.record`, `the claim on ${p.record} rests on no source that holds line ${p.line} of ${p.path}. Add line ${p.line} to the lines of a source the claim rests on, or cite it as a source and name that source in the claim's rests_on.`);
+  });
+}
+
+function checkPathLines(map, evidence, seen, err) {
+  if (!evidence.length) return;
+  const files = store.readBlobs(map.source, [...new Set(evidence.flatMap((e) => e.paths.map((p) => `${e.commit}:${p.path}`)))]) || new Map();
+  for (const e of evidence) e.paths.forEach((p, i) => {
+    const text = files.get(`${e.commit}:${p.path}`);
+    if (text === undefined || [...decisions(text, p.path), ...calls(text, p.path)].some((l) => l.line === p.line)) return;
+    err(seen.get(e.id), `paths[${i}].line`, `line ${p.line} of ${p.path} at ${e.commit.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ${e.id}" to list the lines that do.`);
+  });
 }
 
 function checkWorkflow(rec, err, warn) {
