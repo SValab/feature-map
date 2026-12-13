@@ -9,13 +9,17 @@
       "path": "src/shared/rules.js",
       "symbol": "isSupplierActive",
       "lines": "4-6"
+    },
+    {
+      "path": "src/orders/order-service.js",
+      "symbol": "isSupplierActive",
+      "lines": "7"
     }
   ],
   "claims": [
     {
       "record": "rule.supplier.active",
-      "claim": "A supplier counts as active only when its status is exactly active.",
-      "always": true
+      "claim": "A supplier counts as active only when its status is exactly active."
     }
   ],
   "method": "Read the source",

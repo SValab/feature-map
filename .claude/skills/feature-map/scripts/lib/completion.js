@@ -3,7 +3,7 @@ const fs = require('fs');
 const { Stop, arr, dataOf, kindOf, live, of, restsOn } = require('./store');
 const { stableHash } = require('./hash');
 const { liveEvidence, resolve } = require('./graph');
-const { cited, decisions, leftOut, range, recordsOf, survey, traces, unchecked } = require('./paths');
+const { cited, decidingLine, leftOut, recordsOf, survey, traces, unchecked } = require('./paths');
 const { plural, cut } = require('./prose');
 
 const SHOWN = 40;
@@ -35,12 +35,7 @@ function pathsLeft(map, task) {
 function rulesWithNoCondition(map, records) {
   const evidence = traces(map).filter((e) => arr(e.claims).some((c) => records.includes(c.record)));
   const read = cited(map, evidence);
-  const shows = (e, c) => c.always || arr(e.sources).filter((s) => restsOn(c, s)).some((s) => {
-    if (read.unread(e, s.path)) return true;
-    const text = read.text(e, s.path);
-    const { from, to } = s.lines ? range(s.lines) : { from: 1, to: Infinity };
-    return text !== undefined && decisions(text, s.path).some((d) => d.line >= from && d.line <= to);
-  });
+  const shows = (e, c) => c.always || decidingLine(read, e, c) || arr(e.sources).some((s) => restsOn(c, s) && read.unread(e, s.path));
   return records.filter((id) => kindOf(map, id, 'rule')).filter((id) => {
     const claims = evidence.flatMap((e) => arr(e.claims).filter((c) => c.record === id && !c.absence).map((c) => [e, c]));
     return claims.length && !claims.some(([e, c]) => shows(e, c));
@@ -86,7 +81,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
       `${plural(left.length, 'line')} of the cited code ${left.length === 1 ? 'decides' : 'decide'} something, and nothing accounts for ${left.length === 1 ? 'it' : 'them'}:`,
       ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}${p.lapsed ? ` (${p.lapsed})` : ''}`),
       ...(left.length > SHOWN ? [`and ${left.length - SHOWN} more.`] : []),
-      `Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths ${id} lists every line, and fmap paths ${id} --json prints entries to complete.`,
+      `Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+ '<entry>' --json: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths ${id} lists every line, and fmap paths ${id} --json prints entries to complete.`,
     ],
     !paths.length && !noPaths && [
       'The cited code holds no line that decides anything, so there is no path to account for.',

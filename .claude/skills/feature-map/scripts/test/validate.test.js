@@ -361,7 +361,7 @@ test('a source added by hand shows where its range starts and ends', () => {
   fs.appendFileSync(service, '// end of file\n');
   commit('touch the service');
   const r = fmap(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:4-14');
-  assert.match(r.out, /NOTE lines 4-14 of src\/orders\/order-service\.js start with "const APPROVAL_THRESHOLD = 10000;" and end with "[^"]*"\. When the claim rests on a whole procedure, the range runs from its first line to its last\. To correct it, run fmap set ev\.shared-rules\.supplier-active\.at-\w+ sources\.1\.lines "<lines>"\./);
+  assert.match(r.out, /NOTE lines 4-14 of src\/orders\/order-service\.js start with "const APPROVAL_THRESHOLD = 10000;" and end with "[^"]*"\. When the claim rests on a whole procedure, the range runs from its first line to its last\. To correct it, run fmap set ev\.shared-rules\.supplier-active\.at-\w+ sources\.2\.lines "<lines>"\./);
   // A range that starts on its symbol already starts where it means to.
   fs.rmSync(path.join(dir, E, fs.readdirSync(path.join(dir, E)).find((f) => f.startsWith('ev.shared-rules.supplier-active.at-'))));
   const whole = fmap(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:6-14');

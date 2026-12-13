@@ -34,6 +34,7 @@ test('a claim that rests on some sources is flagged only by a change to them', (
 
 test('a changed line that names a symbol other evidence cites names the records of that evidence in the task', () => {
   const { dir, commit } = repo();
+  edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => void (e.sources.length = 1));
   commit('map');
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8')

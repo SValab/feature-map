@@ -132,8 +132,8 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   a procedure that does, with what accounts for it, and how many
                                                   decisions the cited lines leave out of a file's top level. Exit 2
                                                   while a line is not accounted for. --json prints those lines by evidence
-                                                  id: complete each with record and means, task, or technical, and
-                                                  add it with fmap set <evidence id> paths+
+                                                  id: complete the entry of each with record and means, task, or
+                                                  technical, and add it with fmap set <evidence id> paths+ '<entry>' --json
 
   explore start --runtime <how to run the product, or "none: <why>"> [--scope <prefix>] [--budget <n>] [--note <text>]
   task add --target <t> --work <w> --objective <text> [--origin <o>] [--scope <s>]
@@ -933,7 +933,7 @@ const commands = {
     if (left.length) process.exitCode = 2;
     if (opt.json) {
       const byEvidence = {};
-      for (const p of left) (byEvidence[traced ? data.id : p.evidence[0]] ||= []).push({ path: p.path, line: p.line, text: p.text });
+      for (const p of left) (byEvidence[traced ? data.id : p.evidence[0]] ||= []).push({ entry: { path: p.path, line: p.line }, text: p.text });
       say(JSON.stringify(byEvidence, null, 2));
     } else {
       let last = '';

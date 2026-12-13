@@ -11,7 +11,7 @@ const { stageOf } = require('./split');
 const { settingKind, conditionSets, conditionWords } = require('./settings');
 const { impossibleMoves } = require('./state-machine');
 const { systems } = require('./works-with');
-const { pathAt, cited, range } = require('./paths');
+const { pathAt, cited, decidingLine, range } = require('./paths');
 
 // The evidence types that can back each assessment.
 const SUPPORT = {
@@ -309,6 +309,7 @@ function validateMap(map) {
   checkSourceLocations(map, live.filter((e) => e.commit && (arr(e.sources).some((s) => s.lines || s.symbol) || arr(e.claims).some((c) => c.absence))), good, err, warn);
 
   checkPathLines(map, live.filter((e) => e.commit && arr(e.paths).length), seen, err);
+  checkAlways(map, live.filter((e) => e.commit && e.type === 'source_trace' && arr(e.claims).some((c) => c.always)), seen, warn);
 
   // Quality claims must be backed.
   const head = map.source ? map.head() : null;
@@ -502,6 +503,14 @@ function checkPathLines(map, evidence, seen, err) {
     const text = read.text(e, p.path);
     if (text === undefined || pathAt(text, p.path, p.line)) return;
     err(seen.get(e.id), `paths[${i}].line`, `line ${p.line} of ${p.path} at ${e.commit.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ${e.id}" to list the lines that do.`);
+  });
+}
+
+function checkAlways(map, evidence, seen, warn) {
+  const read = cited(map, evidence);
+  for (const e of evidence) e.claims.forEach((c, i) => {
+    const at = c.always && decidingLine(read, e, c);
+    if (at) warn(seen.get(e.id), `claims[${i}].always`, `line ${at.line} of ${at.path} decides something, so the rule may have a condition. When it has one, say it in the rule, and run fmap set ${e.id} claims.${i}.always null --json. When it has none, let the claim rest only on lines that decide nothing.`);
   });
 }
 

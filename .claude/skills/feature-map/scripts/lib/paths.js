@@ -551,6 +551,16 @@ function lapse(map, { task }) {
   return dataOf(map, task).state === 'complete' ? `${task} is complete` : null;
 }
 
+function decidingLine(read, e, claim) {
+  for (const s of arr(e.sources).filter((x) => restsOn(claim, x))) {
+    const text = read.text(e, s.path);
+    const { from, to } = s.lines ? range(s.lines) : { from: 1, to: Infinity };
+    const found = text !== undefined && decisions(text, s.path).find((d) => d.line >= from && d.line <= to);
+    if (found) return { path: s.path, line: found.line };
+  }
+  return null;
+}
+
 const traces = (map) => liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit);
 
 function survey(map, records) {
@@ -614,4 +624,4 @@ function surveyFeatures(map) {
   return of(map, 'feature').filter((f) => live(f) && (f.knowledge || {}).assessment !== 'discovered').map((f) => ({ feature: f.id, ...survey(map, recordsOf(map, f.id)) }));
 }
 
-module.exports = { decisions, procedures, calls, pathAt, cited, range, traces, survey, surveyFeatures, recordsOf, unchecked, leftOut };
+module.exports = { decisions, procedures, calls, pathAt, cited, range, decidingLine, traces, survey, surveyFeatures, recordsOf, unchecked, leftOut };

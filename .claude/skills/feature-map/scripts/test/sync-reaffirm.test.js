@@ -57,7 +57,7 @@ test('a refactor is flagged for a second look and closes as implementation_only'
   const next = read(dir, `${E}ev.shared-rules.supplier-active.at-${head.slice(0, 7)}.json`);
   assert.strictEqual(next.supersedes, 'ev.shared-rules.supplier-active');
   assert.strictEqual(next.commit, head);
-  assert.ok(next.sources.every((s) => s.path === 'src/shared/supplier-rules.js'));
+  assert.deepStrictEqual(next.sources.map((s) => s.path), ['src/shared/supplier-rules.js', 'src/orders/order-service.js']);
   const done = fmap(dir, 'sync', 'complete');
   assert.strictEqual(done.code, 0, done.out);
   assert.strictEqual(read(dir, '.feature-map/manifest.json').sync.last_synchronized_commit, head);

@@ -431,8 +431,11 @@ test('fmap paths prints the decision and call lines of the cited code by procedu
   ].join('\n')]);
   const json = fmap(dir, 'paths', 'feat.order.submit', '--json');
   assert.deepStrictEqual([json.code, JSON.parse(json.stdout)], [2, {
-    'ev.order-service.submit': [{ path: SERVICE, line: 8, text: "if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')" }],
+    'ev.order-service.submit': [{ entry: { path: SERVICE, line: 8 }, text: "if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')" }],
   }]);
+  const completed = { ...JSON.parse(json.stdout)['ev.order-service.submit'][0].entry, technical: 'Guards an empty list.' };
+  const added = fmap(dir, 'set', 'ev.order-service.submit', 'paths+', JSON.stringify(completed), '--json');
+  assert.deepStrictEqual([added.out, read(dir, SUBMIT).paths.at(-1)], ['Set paths+ of ev.order-service.submit.\n', entry(8, { technical: 'Guards an empty list.' })]);
   const eighth = (task, state) => {
     edit(dir, SUBMIT, (e) => void (e.paths = [...entries, entry(8, { task })]));
     edit(dir, OPEN, (t) => void (t.state = state));
@@ -577,14 +580,17 @@ const accounted = [
 ];
 function finishTrace(dir) {
   edit(dir, SUBMIT, (e) => void (e.paths = accounted));
-  edit(dir, ACTIVE, (e) => void (e.claims[0].always = true));
+  edit(dir, ACTIVE, (e) => {
+    e.sources.length = 1;
+    e.claims[0].always = true;
+  });
   edit(dir, SUBMITTING, (f) => void (f.entry_points[1].called_by = 'src/portal/routes.js, with the order in the body.'));
 }
 
 test('a trace task is not done while a cited decision is unaccounted for, a rule cites no condition, an api entry point has no caller, no evidence is new, or nobody else read it, and one refusal names them all', () => {
   const { dir } = repo();
   edit(dir, SUBMIT, (e) => void delete e.paths);
-  edit(dir, ACTIVE, (e) => void delete e.claims[0].always);
+  edit(dir, ACTIVE, (e) => void (e.sources.length = 1));
   edit(dir, SUBMITTING, (f) => void delete f.entry_points[1].called_by);
   const id = tracing(dir);
   const refused = [
@@ -597,7 +603,7 @@ test('a trace task is not done while a cited decision is unaccounted for, a rule
     `- ${SERVICE}:7  if (!isSupplierActive(supplier)) throw new Error('SUPPLIER_NOT_ACTIVE')`,
     `- ${SERVICE}:8  if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')`,
     `- ${SERVICE}:11  order.status = total > APPROVAL_THRESHOLD ? 'pending_approval' : 'submitted'`,
-    'Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths feat.order.submit lists every line, and fmap paths feat.order.submit --json prints entries to complete.',
+    'Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+ \'<entry>\' --json: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths feat.order.submit lists every line, and fmap paths feat.order.submit --json prints entries to complete.',
     '',
     '1 rule cites no line that decides anything, so nothing shows when it applies: rule.supplier.active.',
     'Cite the line that tests the condition as a source the claim on the rule rests on. When the rule holds on every path, run fmap set <evidence id> claims.<n>.always true --json.',
@@ -692,6 +698,23 @@ test('a rule shows its condition when a source one claim rests on holds a decisi
   });
   const unread = done('--no-paths', 'The code is elsewhere.');
   assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`]]);
+});
+
+test('a claim that says a rule always holds draws a warning when the lines it rests on decide something', () => {
+  const { dir } = repo();
+  const at = '.feature-map/evidence/ev.order-service.submit.json: claims[2].always: ';
+  const rows = [
+    ['every source, one of which decides', { always: true }, [`WARNING ${at}line 7 of ${SERVICE} decides something, so the rule may have a condition. When it has one, say it in the rule, and run fmap set ev.order-service.submit claims.2.always null --json. When it has none, let the claim rest only on lines that decide nothing.`]],
+    ['a source that decides nothing', { always: true, rests_on: ['APPROVAL_THRESHOLD'] }, []],
+    ['the same source, with no mark', {}, []],
+  ];
+  assert.deepStrictEqual(rows.map(([name, rest]) => {
+    edit(dir, SUBMIT, (e) => {
+      delete e.paths;
+      e.claims[2] = { record: e.claims[2].record, claim: e.claims[2].claim, ...rest };
+    });
+    return [name, fmap(dir, 'validate').out.split('\n').filter((l) => l.includes('.always: '))];
+  }), rows.map(([name, , expected]) => [name, expected]));
 });
 
 test('a trace task holds its work to evidence saved since it was claimed, until it goes back to the queue', () => {
