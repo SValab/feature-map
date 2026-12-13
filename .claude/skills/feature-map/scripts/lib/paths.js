@@ -402,6 +402,8 @@ const calls = remembered((text, file) => {
   return [...found.values()].sort((a, b) => a.line - b.line);
 });
 
+const pathAt = (text, file, line) => [...decisions(text, file), ...calls(text, file)].find((l) => l.line === line);
+
 const opened = new WeakMap();
 
 function cited(map, evidence) {
@@ -502,4 +504,4 @@ function recordsOf(map, feature) {
   return [...new Set([feature, ...flows, ...arr(d.rules), ...reached])].filter((id) => dataOf(map, id) && live(dataOf(map, id)));
 }
 
-module.exports = { decisions, procedures, calls, cited, range, survey, recordsOf };
+module.exports = { decisions, procedures, calls, pathAt, cited, range, survey, recordsOf };

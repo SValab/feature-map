@@ -12,6 +12,7 @@ const { gaps, SPLIT_GAPS } = require('./gaps');
 const { queueFill } = require('./migrate');
 const mainRoute = require('./main-route');
 const { work } = require('./handovers');
+const { cited, pathAt } = require('./paths');
 
 const CLASSIFICATIONS = ['feature_added', 'feature_removed', 'behaviour_changed', 'rule_changed', 'workflow_changed', 'implementation_only', 'map_corrected', 'evidence_stale', 'impact_uncertain'];
 // Classifications that admit the old evidence has not been replaced.
@@ -534,6 +535,12 @@ function reaffirm(map, ids, targetArg, { drop = [], removed = [], draft = false,
     for (const d of dropping) {
       if (!arr(old.sources).some((s) => dropped(s, (changed.find((c) => c.path === s.path) || {}).newPath))) throw new Stop(`${id} cites no source ${d.path}${d.symbol ? ` with symbol ${d.symbol}` : ''}. Check --drop-source.`);
     }
+    const edits = new Map();
+    const changesIn = (file) => {
+      const c = changed.find((x) => x.path === file);
+      if (!edits.has(file)) edits.set(file, (c && hunks(map.source, old.commit, target, ...(c.status === 'R' ? [c.path, c.newPath] : [c.path]))) || []);
+      return edits.get(file);
+    };
     const notes = [];
     // Notes on a carried source, finished once the successor's id and the source's position are known.
     const later = [];
@@ -543,7 +550,7 @@ function reaffirm(map, ids, targetArg, { drop = [], removed = [], draft = false,
       if (dropped(s, c && c.newPath)) return [];
       if (c && c.status === 'D') throw new Stop(`${id}: ${s.path} was deleted. Write a new evidence record for where the behaviour lives now, or drop the source with --drop-source.`);
       if (!c || !s.lines) return [c && c.status === 'R' ? { ...s, path: c.newPath } : s];
-      const list = hunks(map.source, old.commit, target, ...(c.status === 'R' ? [c.path, c.newPath] : [c.path])) || [];
+      const list = changesIn(s.path);
       const [a, b = a] = s.lines.split('-').map(Number);
       const [from, to] = [remap(list, a, 'start'), remap(list, b, 'end')];
       if (to < from) throw new Stop(`${id}: lines ${s.lines} of ${s.path} were deleted. Write a new evidence record for where the behaviour lives now, or drop the source with --drop-source.`);
@@ -614,6 +621,16 @@ function reaffirm(map, ids, targetArg, { drop = [], removed = [], draft = false,
       if (!inside) notes.push(`"${s.symbol}" is no longer in lines ${s.lines} of ${s.path}. Cite where it is now: ${set(s)}.lines "<lines>". Or take the source out: fmap set ${newId} sources- ${quote(`${s.path}:${s.symbol}`)}.`);
     }
     const record = { ...old, id: newId, commit: target, sources, claims, method, observed_at: now(), supersedes: id };
+    const read = cited(map, [old, record]);
+    const said = (e, p) => (pathAt(read.text(e, p.path) || '', p.path, p.line) || {}).text;
+    record.paths = arr(old.paths).filter((p) => !drop.includes(p.record)).flatMap((p) => {
+      const next = { ...p, path: movedTo(p), line: remap(changesIn(p.path), p.line, 'start') };
+      const touched = changesIn(p.path).some((h) => p.line >= h.start && p.line < h.start + h.count);
+      if (sources.some((s) => s.path === next.path) && !touched && said(old, p) === said(record, next)) return [next];
+      notes.push(`line ${p.line} of ${p.path} changed, or no source cites it now, so its entry in paths, ${p.record || p.task || 'technical'}, is left out. Read the line again, and run fmap paths ${newId} to see each line with no entry.`);
+      return [];
+    });
+    if (!record.paths.length) delete record.paths;
     return { record, dropped: arr(old.claims).filter((c) => drop.includes(c.record)), notes: [...new Set(notes)] };
   });
   const unused = drop.filter((r) => !ids.some((id) => arr(map.byId.get(id).data.claims).some((c) => c.record === r)));

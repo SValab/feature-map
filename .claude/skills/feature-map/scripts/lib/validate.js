@@ -11,7 +11,7 @@ const { stageOf } = require('./split');
 const { settingKind, conditionSets, conditionWords } = require('./settings');
 const { impossibleMoves } = require('./state-machine');
 const { systems } = require('./works-with');
-const { decisions, calls, cited, range } = require('./paths');
+const { pathAt, cited, range } = require('./paths');
 
 // The evidence types that can back each assessment.
 const SUPPORT = {
@@ -500,7 +500,7 @@ function checkPathLines(map, evidence, seen, err) {
   const read = cited(map, evidence);
   for (const e of evidence) e.paths.forEach((p, i) => {
     const text = read.text(e, p.path);
-    if (text === undefined || [...decisions(text, p.path), ...calls(text, p.path)].some((l) => l.line === p.line)) return;
+    if (text === undefined || pathAt(text, p.path, p.line)) return;
     err(seen.get(e.id), `paths[${i}].line`, `line ${p.line} of ${p.path} at ${e.commit.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ${e.id}" to list the lines that do.`);
   });
 }

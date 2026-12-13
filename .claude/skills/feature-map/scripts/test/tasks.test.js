@@ -255,6 +255,8 @@ test('fmap set keeps the sources and claims of evidence whose task is complete',
   assert.deepStrictEqual(read(dir, E + `${ID}.json`), before);
   const claim = JSON.stringify({ record: 'feat.order.submit', claim: 'An empty order is refused.' });
   assert.strictEqual(fmap(dir, 'set', ID, 'claims+', claim, '--json').code, 0, 'a new claim from the same sources may be added');
+  const line = JSON.stringify({ path: 'src/orders/order-service.js', line: 7, technical: 'a' });
+  assert.strictEqual(fmap(dir, 'set', ID, 'paths+', line, '--json').code, 0, 'a line may be accounted for');
   assert.strictEqual(fmap(dir, 'set', ID, 'claims.0.claim', 'Submitting an order sets it to submitted, or to waiting for approval.').code, 0, 'a claim may be reworded');
 });
 

@@ -646,3 +646,46 @@ test('migrate queues a trace task, and no fill task, for each discovered feature
   assert.deepStrictEqual(traces(dir), TRACES('migration'));
   assert.doesNotMatch(fmap(dir, 'migrate').out, /Queued/);
 });
+
+test('reaffirm carries each entry of paths to where its line moved, and leaves out and names an entry whose statement the change touched', () => {
+  const { dir, commit } = repo();
+  const multiline = source(
+    "'use strict';",
+    'const APPROVAL_THRESHOLD = 10000;',
+    'function submitOrder(supplier, order) {',
+    '  if (!supplier) return null;',
+    '  if (order.closed ||',
+    '    order.late) return null;',
+    '  if (!order.lines) return null;',
+    '  return order.total > 5 ? 1 : 2;',
+    '}',
+    'module.exports = { submitOrder, APPROVAL_THRESHOLD };',
+  );
+  const file = path.join(dir, SERVICE);
+  fs.writeFileSync(file, multiline);
+  const at = commit('a longer service');
+  const threshold = 'rule.order.approval-threshold';
+  const means = 'A large order waits.';
+  edit(dir, SUBMIT, (e) => {
+    e.commit = at;
+    e.sources = [{ path: SERVICE, symbol: 'APPROVAL_THRESHOLD', lines: '2' }, { path: SERVICE, symbol: 'submitOrder', lines: '3-9' }];
+    e.paths = [entry(4, { record: 'flow.order.submit', means: 'It is refused.' }), entry(5, { technical: 'a' }), entry(7, { task: 'task.gone' }), entry(8, { record: threshold, means })];
+  });
+  commit('map');
+  fs.mkdirSync(path.join(dir, 'src/sales'));
+  fs.renameSync(file, path.join(dir, 'src/sales/order-service.js'));
+  fs.writeFileSync(path.join(dir, 'src/sales/order-service.js'), multiline.replace("'use strict';", "'use strict';\n// Sales.").replace('order.late', 'order.early').replace('if (!supplier) return null;', 'if (!supplier) return null; // none'));
+  const head = commit('move and change the service').slice(0, 7);
+  const moved = { path: 'src/sales/order-service.js' };
+  const r = fmap(dir, 'reaffirm', 'ev.order-service.submit');
+  const next = read(dir, `${E}ev.order-service.submit.at-${head}.json`);
+  assert.deepStrictEqual(next.paths, [{ ...moved, line: 8, task: 'task.gone' }, { ...moved, line: 9, record: threshold, means }]);
+  const left = (line, by) => `NOTE line ${line} of ${SERVICE} changed, or no source cites it now, so its entry in paths, ${by}, is left out. Read the line again, and run fmap paths ev.order-service.submit.at-${head} to see each line with no entry.`;
+  assert.deepStrictEqual(r.out.split('\n').filter((l) => /entry in paths/.test(l)), [left(4, 'flow.order.submit'), left(5, 'technical')]);
+  assert.deepStrictEqual(errorsOn(dir, `ev.order-service.submit.at-${head}`), []);
+  commit('map');
+  fs.appendFileSync(path.join(dir, 'src/sales/order-service.js'), '\n');
+  const last = commit('a blank line').slice(0, 7);
+  fmap(dir, 'reaffirm', `ev.order-service.submit.at-${head}`, '--drop', threshold);
+  assert.deepStrictEqual(read(dir, `${E}ev.order-service.submit.at-${last}.json`).paths, [{ ...moved, line: 8, task: 'task.gone' }], '--drop takes out the entries of the records it names');
+});
