@@ -14,9 +14,12 @@ A run is one session of exploration with a scope and a budget. Work through the 
 - Step 4: Select a task
 - Step 5: Establish the business boundary
 - Step 6: Trace branches
+- Follow both ends, part of step 6
+- Account for every path, part of step 6
 - Find handovers, part of step 6
 - Step 7: Verify
 - Step 8: Reconcile
+- Get a second read, part of step 8
 - Step 9: Expand the frontier
 - Step 10: Complete the task
 - When a task cannot proceed
@@ -33,9 +36,9 @@ Copy this checklist and tick each step as you finish it. Each line names a secti
 Repeat steps 4 to 10 for each task, until `fmap task next` exits with code 3 or 4:
 - [ ] Step 4: Select a task with `fmap task next`.
 - [ ] Step 5: Establish the business boundary.
-- [ ] Step 6: Trace branches, then find handovers.
+- [ ] Step 6: Trace branches. Follow both ends, account for every path, then find handovers.
 - [ ] Step 7: Verify.
-- [ ] Step 8: Reconcile. Fix errors and rerun `fmap validate` until it reports none.
+- [ ] Step 8: Reconcile. Fix errors and rerun `fmap validate` until it reports none. For a traced feature, get a second read.
 - [ ] Step 9: Expand the frontier.
 - [ ] Step 10: Complete the task with `fmap task done`. Fix errors and rerun `fmap task done` until it reports none. Then return to step 4.
 - [ ] End of the run.
@@ -76,6 +79,8 @@ For each entry point you find, do one of these and move on:
 
 - When its business purpose is plain from its name and location, write a feature record with `knowledge.coverage` `unexplored` and `knowledge.assessment` `discovered`, and queue a task with `--work trace --target <feature id>`.
 - Otherwise queue a task with `--work discover --target <path or name>`.
+
+`fmap task add --untraced` queues the `trace` task for every empty feature that has none. `fmap task done` refuses any task while such a feature remains, because its manual page is empty and nothing plans to fill it.
 
 When one file serves several actions and a parameter picks the action, name each action's target `<path>#<action>`, for example `src/orders/actions.js#approve`.
 
@@ -189,7 +194,7 @@ Each answer has a home:
 | Behaviour a stakeholder should know that fits none of these | the feature's `observations`. When an observation describes a wrong or confusing result, write it as an object with `statement`, `severity`, and `impact` |
 | What you could not establish | `knowledge.limitations` |
 
-A feature with a `ui` entry point needs a workflow with steps, because its manual page numbers them for the reader. A one-action task gets a linear workflow of one action plus its outcomes. A feature started only by an API call, a job, or a schedule needs none.
+A feature with a `ui` entry point needs a workflow with steps, because its manual page numbers them for the reader. A one-action task gets a linear workflow of one action plus its outcomes. When a screen that a person uses calls a feature's `api` entry point, that feature needs a workflow too, starting at what the person does on that screen. A feature started only by another system, a job, or a schedule needs none.
 
 **One task per choice.** Record one feature for each task a person chooses, because readers look for "Add a user", not for one branch of "Manage users". When a person makes a choice whose routes never meet again and each end in a different success, each route is a feature of its own. The workflow of each such feature repeats the steps before the choice, including any refusal among them. A check the product makes, such as whether an order needs approval, stays a branch inside one task and never splits it. A start that no person chooses, such as a nightly job that does the same work, becomes a second workflow on the feature of the task it does. To split a feature the map already holds, set the old feature's `lifecycle.status` to `removed`, and add a `supersedes` relationship from each new feature to it. The manual then lists the split among its corrections. `fmap validate` warns with `hidden_tasks` or `separate_starts` about a workflow that may hide several tasks. Two routes from a choice meet only when both can reach the same success, and two starts meet only when they share a step that is not an ending, so routes that join only where the work can only fail, and starts that share only an ending, never meet. Judge each such warning by this rule.
 
@@ -205,11 +210,38 @@ Follow each execution path that changes a business result: conditions, permissio
 - When the code uses an app, service, job, data store, or outside system, check that the map holds that component and that a `uses` entry states the use. If either is missing, bring the components up to date as "Record components" in step 3 says.
 - When a configuration value changes the route, the words of a step, or a list a step prints, from one setup, organisation, or tender to the next, or turns the whole task off, record it as a workflow setting, as "Settings that change a route" in [diagrams.md](../references/diagrams.md) says.
 
-Stop tracing at code that another feature owns, and at shared technical plumbing such as database access, logging, and layout. Queue a task for what lies beyond. This rule keeps one task from growing into the whole product.
+Stop tracing at code that another feature owns, and at shared technical plumbing such as database access, logging, and layout. Queue a task for what lies beyond. This rule keeps one task from growing into the whole product. When this feature calls a procedure that changes the same thing the feature changes, such as one that recalculates the total of the order being saved, that procedure is part of this feature. Open it.
 
-Then find the feature's handovers, as "Find handovers" below says.
+Then do the three parts below in order.
 
-Done when every branch you found is a workflow transition, a rule, or a queued task, and every handover you found is a `triggers` record, a `review` task, or a `trace` task for B.
+Done when both ends are followed, `fmap paths <feature id>` accounts for every path, and every handover you found is a `triggers` record, a `review` task, or a `trace` task for B.
+
+### Follow both ends
+
+The code you start from is rarely where the person starts, and the names it uses are rarely defined beside it.
+
+- **The caller.** Find each screen, job, or service that calls the entry point. Search this repository, and then every other repository you can read, such as the folders next to this one. A library's callers are usually in another repository. Read which values each caller sends, what it checks or refuses before the call, and what it does with the answer. Those checks are steps and rules of this feature. In the entry point's `called_by`, write what calls the entry point. When you find no caller, write in `called_by` where you searched. `fmap task done` refuses an `api` entry point without `called_by`.
+- **The names.** For each table, column, setting, status, and template the code names, find the definition of that exact name, as "When code loads or reads something by name" in [verify.md](verify.md) says. When no definition exists, follow the error the code then raises or hides, and record what really happens.
+
+### Account for every path
+
+Run `fmap paths <feature id>` once the evidence exists. It reads the whole of each procedure your evidence cites. It lists every line where the code decides something, and every call to another procedure in the same file when that procedure decides something. In a page or script whose code sits outside any procedure, it reads only the lines you cited, and then says how many more decisions sit outside any procedure in that file. Cite each part of such a file that this feature passes through, including the lines that set a value tested further down.
+
+For each line in the list, add one entry to the evidence's `paths`, in one of three ways:
+
+| Entry | When |
+|---|---|
+| `record` and `means` | The decision changes what a person sees, what is saved, or who is told. Name the rule, outcome, workflow, or feature that describes it. In `means`, say what happens on each side, in plain words. |
+| `task` | The decision matters, and the task you are on will not follow it. Queue another task for the decision first, and name that task's id. Say in the `knowledge.limitations` of the feature or workflow what is left out, in the words of the business. The entry counts only while the queued task is open. The agent that finishes that task replaces the entry with one that names the record it wrote. |
+| `technical` | Neither side changes anything a person could notice. Say why in a few words. |
+
+`fmap paths <feature id> --json` prints, under each evidence id, an unfinished `entry` for each line that nothing accounts for. Complete each `entry`, and add it with `fmap set <evidence id> paths+ '<entry>' --json`, or write all the entries into the evidence file together.
+
+Most lines that swallow an error, skip a step when a value is missing, or leave early are not technical, because the person is told the work succeeded when part of it did not happen. Record what those lines do.
+
+When the list shows a line with several conditions, read each condition by itself. "The customer is new" and "the customer has no address" are two conditions, and a rule that states one in place of the other is wrong.
+
+The list comes from the words and symbols that mark a decision, so it misses a decision made in a query's filter, a database trigger, or a lookup table. Add those decisions to the workflow or rules yourself.
 
 ### Find handovers
 
@@ -276,7 +308,19 @@ Bring every record the task touched into its final form, following [../reference
 6. For each workflow the task wrote, choose how the manual draws it, and record the choice with `fmap diagram`. [../references/diagrams.md](../references/diagrams.md) says how. For each workflow whose steps, entry steps, transitions, or actors the task changed, check the choice again.
 7. When the task wrote or removed a handover, check the product's main route, and record it with `fmap main-route`. "The product's main route" in [../references/diagrams.md](../references/diagrams.md) says how.
 
-Done when `fmap validate` reports no errors. If it reports errors, fix them and run `fmap validate` again before step 9.
+Fix every error `fmap validate` reports, and run it again until it reports none.
+
+### Get a second read
+
+An agent that checks its own rule reads the code the way it did the first time. So for a `trace` task, give the feature to a fresh subagent that has not seen your reasoning. Its brief is the path of [second-reader.md](second-reader.md), the feature id, the folder that holds the map, and the source folders. Leave out what you concluded and what you doubt.
+
+For each record the subagent calls `wrong` or `doubtful`, read the code at the line it gives, and decide for yourself. Correct a wrong record, and give it the verdict `corrected`. Queue a task for a doubt before you give the verdict `doubtful`. For each path the subagent lists as undescribed, write the record or queue a task. A verdict stops counting when the words it judged change, so wait until the records are final. Then record the verdict on the feature, each workflow, and each rule:
+
+`fmap task verdict <task id> <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>"`
+
+`fmap task done` refuses while a verdict is missing. When you cannot start a subagent, follow second-reader.md yourself after you finish everything else. Record the verdicts from that second read, and say in your report that no one else read the records. When you can do neither, pass `--no-second-reader "<why>"` to `fmap task done`.
+
+Done when `fmap validate` reports no errors and, for a `trace` task, the feature, each workflow, and each rule has a verdict, or you have the reason to pass with `--no-second-reader`.
 
 ## Step 9: Expand the frontier
 
@@ -299,6 +343,17 @@ Done when every item in the task's `remaining` list is a queued task.
 ## Step 10: Complete the task
 
 Run `fmap task done <id> --done "<what the task established>" --no-remaining`. `fmap task done` validates the map, completes the task from whatever state it is in, and writes a checkpoint. You may add `--evidence <id>` for each evidence record the task wrote, as a note for the session that reads the task. When `fmap task done` reports validation errors, run `fmap validate`, fix the errors, and run `fmap task done` again. Then return to step 4.
+
+For a `trace` task, `fmap task done` also refuses in each of these cases:
+
+- Nothing was written since the task was claimed.
+- A path is not accounted for.
+- The evidence cites no code that decides anything. When the feature really decides nothing, pass `--no-paths "<why>"`.
+- A rule cites no line that decides it.
+- An `api` entry point has no `called_by`.
+- A verdict is missing.
+
+Claim a task before you work on it, and trace one feature at a time. Wrong rules reach readers when an agent writes records in bulk and closes the tasks afterwards.
 
 A complete task means that one investigation is finished. The feature is as well understood as its `knowledge` fields say.
 
