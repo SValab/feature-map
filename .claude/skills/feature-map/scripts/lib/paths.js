@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { arr, git, readBlobs, remoteUrl, restsOn, live, dataOf } = require('./store');
+const { arr, of, git, readBlobs, remoteUrl, restsOn, live, dataOf } = require('./store');
 const { edges, liveEvidence } = require('./graph');
 
 const NO_CODE = /\.(?:md|markdown|txt|rst|json|jsonl|ya?ml|toml|css|scss|less|csv|tsv|xml|svg|config|resx)$/i;
@@ -417,9 +417,9 @@ function cited(map, evidence) {
   const find = (url, commit) => {
     if (!url) return { dir: map.source };
     const dirs = checkouts(url);
-    if (!dirs.length) return { reason: `No folder beside ${map.source} is a checkout of ${url}.` };
+    if (!dirs.length) return { reason: `No folder beside the source repository is a checkout of ${url}.` };
     const dir = dirs.find((d) => git(d, 'cat-file', '-e', `${commit}^{commit}`) !== null);
-    return dir ? { dir } : { reason: `The checkout of ${url} in ${dirs.join(' and ')} does not hold commit ${commit.slice(0, 7)}.` };
+    return dir ? { dir } : { reason: `The checkout of ${url} beside the source repository does not hold commit ${commit.slice(0, 7)}.` };
   };
   const home = (e) => {
     const key = `${e.repository || ''} ${e.commit}`;
@@ -459,9 +459,11 @@ function scopeOf(source, declared) {
 
 const within = (scope, line) => scope.some((r) => holds(r, line));
 
+const traces = (map) => liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit);
+
 function survey(map, records) {
   const wanted = new Set(records);
-  const evidence = liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit && arr(e.claims).some((c) => wanted.has(c.record)));
+  const evidence = traces(map).filter((e) => arr(e.claims).some((c) => wanted.has(c.record)));
   const read = cited(map, evidence);
   const skipped = evidence.filter(read.unread).map((e) => ({ evidence: e.id, repository: e.repository, reason: read.unread(e) }));
   const files = new Map();
@@ -504,4 +506,9 @@ function recordsOf(map, feature) {
   return [...new Set([feature, ...flows, ...arr(d.rules), ...reached])].filter((id) => dataOf(map, id) && live(dataOf(map, id)));
 }
 
-module.exports = { decisions, procedures, calls, pathAt, cited, range, survey, recordsOf };
+function surveyFeatures(map) {
+  cited(map, traces(map));
+  return of(map, 'feature').filter((f) => live(f) && (f.knowledge || {}).assessment !== 'discovered').map((f) => ({ feature: f.id, ...survey(map, recordsOf(map, f.id)) }));
+}
+
+module.exports = { decisions, procedures, calls, pathAt, cited, range, traces, survey, surveyFeatures, recordsOf };

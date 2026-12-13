@@ -30,6 +30,26 @@
       "claim": "The threshold is 10 000 and the comparison is strictly greater than."
     }
   ],
+  "paths": [
+    {
+      "path": "src/orders/order-service.js",
+      "line": 7,
+      "record": "flow.order.submit",
+      "means": "An order from a supplier who is not active is refused, and nothing is saved."
+    },
+    {
+      "path": "src/orders/order-service.js",
+      "line": 8,
+      "record": "flow.order.submit",
+      "means": "An order with an empty list of lines, or with no list at all, is refused."
+    },
+    {
+      "path": "src/orders/order-service.js",
+      "line": 11,
+      "record": "rule.order.approval-threshold",
+      "means": "An order above 10 000 waits for approval. Any other order, one of exactly 10 000 included, is submitted."
+    }
+  ],
   "method": "Read the source",
   "observed_at": "2026-10-14T09:00:00Z"
 }

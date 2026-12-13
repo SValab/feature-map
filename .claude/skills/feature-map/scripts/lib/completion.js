@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { Stop, arr, kindOf, live, restsOn } = require('./store');
 const { liveEvidence, resolve } = require('./graph');
-const { cited, decisions, range, recordsOf, survey } = require('./paths');
+const { cited, decisions, range, recordsOf, survey, traces } = require('./paths');
 const { plural, cut } = require('./prose');
 
 const SHOWN = 40;
@@ -13,7 +13,7 @@ function tracedFeature(map, task) {
 }
 
 function rulesWithNoCondition(map, records) {
-  const evidence = liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit);
+  const evidence = traces(map).filter((e) => arr(e.claims).some((c) => records.includes(c.record)));
   const read = cited(map, evidence);
   const shows = (e, c) => c.always || read.unread(e) || arr(e.sources).some((s) => {
     const text = restsOn(c, s) ? read.text(e, s.path) : undefined;

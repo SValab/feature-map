@@ -14,7 +14,8 @@
   "claims": [
     {
       "record": "rule.supplier.active",
-      "claim": "A supplier counts as active only when its status is exactly active."
+      "claim": "A supplier counts as active only when its status is exactly active.",
+      "always": true
     }
   ],
   "method": "Read the source",

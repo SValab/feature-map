@@ -27,7 +27,8 @@
     {
       "id": "entry.order.submit.api",
       "type": "api",
-      "description": "Order submission from the Supplier Desk"
+      "description": "Order submission from the Supplier Desk",
+      "called_by": "src/portal/routes.js, which hands submitOrder each POST to /orders. Nothing else in src/ calls it."
     }
   ],
   "workflows": [

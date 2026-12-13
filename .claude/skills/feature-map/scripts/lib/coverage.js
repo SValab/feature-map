@@ -5,6 +5,7 @@ const { liveEvidence } = require('./graph');
 const frontier = require('./frontier');
 const sync = require('./sync');
 const { trust, TRUST } = require('./action');
+const { surveyFeatures } = require('./paths');
 
 const CLASSIFYING = ['domain', 'capability', 'module'];
 const SEVERITY = ['critical', 'high', 'medium', 'low'];
@@ -45,6 +46,15 @@ function concerns(cx, tasks) {
   return rows.sort((a, b) => a.rank - b.rank).map((r) => r.text);
 }
 
+function unaccounted(cx) {
+  const surveys = surveyFeatures(cx.map);
+  const lines = surveys.map(({ feature, paths }) => [feature, paths.filter((p) => !p.entry).length, paths.length]).filter(([, n]) => n);
+  return [
+    ...lines.map(([id, n, m]) => `${cx.label(id)}: ${n} of ${m} paths in the cited code are not accounted for.`),
+    ...new Set(surveys.flatMap((s) => s.skipped.map((x) => `Not checked: ${x.reason}`))),
+  ];
+}
+
 function coverage(map) {
   const cx = context(map);
   // An outcome with no knowledge block is a label inside a workflow, and is assessed through that workflow.
@@ -76,6 +86,7 @@ function coverage(map) {
     section('Records by exploration coverage', list(tally((d) => (d.knowledge || { coverage: 'unexplored' }).coverage))),
     section('Records by evidence status', list(tally((d) => (d.knowledge || { assessment: 'unknown' }).assessment))),
     section('Verification gaps', list(gaps.map((r) => `${cx.label(r.data.id)} (${r.kind}) — ${(r.data.knowledge || { assessment: 'unknown' }).assessment}`))),
+    section('Paths not accounted for', head ? list(unaccounted(cx), '_None._') : '_Not checked: no Git repository._'),
     section('Actions', 'Saved recipes that perform a feature on the running software. Those that need work come first.\n\n' + list(actions.map(({ a, state }) => `**${state}** ${a.name} (\`${a.id}\`) — performs ${cx.label(a.feature)}${entryOf(a).id ? ` through ${entryOf(a).description || a.entry}` : ''}`), '_None._')),
     section('Entry points with no action', list(bare, '_None._')),
     section('Recorded limitations', list(limited.flatMap((r) => limitationsAndAssumptions(cx, r.data).map((l) => `${cx.label(r.data.id)}: ${l}`)))),

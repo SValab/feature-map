@@ -447,8 +447,8 @@ test('evidence of another repository is read from a checkout beside the source, 
   };
   assert.deepStrictEqual(run(), [2, [`src/save.js @${commit.slice(0, 7)} of ${url} save (lines 2-6)`, '0 of 2 paths accounted for']]);
   const other = 'https://example.com/other.git';
-  assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside ${dir} is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
-  assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} in ${site} does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
+  assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
+  assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} beside the source repository does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
 });
 
 function tracing(dir) {
@@ -548,7 +548,7 @@ test('a rule shows its condition when a source one claim rests on holds a decisi
     e.repository = other;
   });
   const unread = done();
-  assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside ${dir} is a checkout of ${other}.`]]);
+  assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`]]);
 });
 
 test('a trace task holds its work to evidence saved since it was claimed, until it goes back to the queue', () => {
@@ -688,4 +688,52 @@ test('reaffirm carries each entry of paths to where its line moved, and leaves o
   const last = commit('a blank line').slice(0, 7);
   fmap(dir, 'reaffirm', `ev.order-service.submit.at-${head}`, '--drop', threshold);
   assert.deepStrictEqual(read(dir, `${E}ev.order-service.submit.at-${last}.json`).paths, [{ ...moved, line: 8, task: 'task.gone' }], '--drop takes out the entries of the records it names');
+});
+
+test('the coverage report counts the lines of each described feature that nothing accounts for, and names each repository it could not read', () => {
+  const dir = path.join(tmp(), 'app');
+  fs.cpSync(repo().dir, dir, { recursive: true });
+  const section = () => fmap(dir, 'coverage').out.split('## Paths not accounted for\n\n')[1].split('\n\n## ')[0].trim().split('\n');
+  edit(dir, SUBMIT, (e) => void e.paths.pop());
+  const other = 'https://example.com/other.git';
+  for (const id of ['ev.save.read', 'ev.save.too']) cites(dir, id, [{ path: 'src/save.js' }], { repository: other, commit: PLACEHOLDER });
+  const submitting = '- Submit Purchase Order (`feat.order.submit`): 1 of 3 paths in the cited code are not accounted for.';
+  const unread = `- Not checked: No folder beside the source repository is a checkout of ${other}.`;
+  const all = section();
+  assert.deepStrictEqual([all.includes(submitting), all.at(-1), all.filter((l) => l.includes(other)).length], [true, unread, 1], all.join('\n'));
+  discover(dir, 'feat.order.submit');
+  assert.ok(!section().some((l) => l.includes('feat.order.submit')), 'a discovered feature waits for its trace');
+  const order = [...fmap(dir, 'coverage').out.matchAll(/^## (.*)$/gm)].map((m) => m[1]);
+  assert.strictEqual(order[order.indexOf('Verification gaps') + 1], 'Paths not accounted for');
+  fs.rmSync(path.join(dir, '.git'), { recursive: true });
+  assert.deepStrictEqual(section(), ['_Not checked: no Git repository._']);
+});
+
+test('the example map accounts for every path of the order submission, and says what calls its api entry point', () => {
+  const { dir } = repo();
+  const r = fmap(dir, 'paths', 'feat.order.submit');
+  assert.deepStrictEqual([r.code, r.out.trim().split('\n').pop()], [0, '3 of 3 paths accounted for']);
+  const id = tracing(dir);
+  assert.deepStrictEqual(fmap(dir, 'task', 'done', id, '--no-second-reader', 'A test').out.split('\n').filter(Boolean).map((l) => l.split(' at ')[0]), [
+    `${id} traces feat.order.submit, and is not finished.`,
+    'No evidence on this feature was saved since the task was claimed',
+    'Records written before that do not count as the work of this task. Read the code again, correct the records, and write the evidence.',
+  ]);
+  assert.deepStrictEqual(fmap(dir, 'validate').out.split('\n').filter((l) => /^(ERROR|WARNING)/.test(l)), []);
+});
+
+test('neither copy of the manual shows what accounts for a path, what calls an entry point, or what a second reader found', () => {
+  const dir = copy();
+  const kept = 'KEPT-FROM-READERS';
+  edit(dir, SUBMIT, (e) => void (e.paths = [entry(7, { record: 'flow.order.submit', means: kept }), entry(8, { technical: kept })]));
+  edit(dir, SUBMITTING, (f) => void (f.entry_points[1].called_by = kept));
+  edit(dir, '.feature-map/exploration/tasks/task.f0f23454.json', (t) => Object.assign(t, { no_second_reader: kept, verdicts: [{ record: 'feat.order.submit', verdict: 'holds', note: kept, read_at: '2026-10-14T09:00:00Z' }] }));
+  for (const copyFor of [[], ['--developer']]) {
+    const out = path.join(dir, 'built');
+    const r = fmap(dir, 'manual', '--out', out, ...copyFor);
+    assert.strictEqual(r.code, 0, r.out);
+    const pages = fs.readdirSync(dir, { recursive: true }).filter((f) => /^built/.test(f) && /\.(html|js)$/.test(f));
+    assert.ok(pages.length > 10, r.out);
+    assert.deepStrictEqual(pages.filter((f) => fs.readFileSync(path.join(dir, f), 'utf8').includes(kept)), []);
+  }
 });
