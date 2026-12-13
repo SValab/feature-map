@@ -117,7 +117,7 @@ async function chrome({ places = PLACES } = {}) {
       const t = tab(sessionId);
       await send('Page.enable', {}, sessionId);
       if (viewport) await fitTo(send, viewport, sessionId);
-      if (calm) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: calm ? 'reduce' : 'no-preference' }] }, sessionId);
       await t.go(url);
       return t;
     },
