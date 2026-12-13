@@ -472,7 +472,7 @@ function finishTrace(dir) {
   edit(dir, SUBMITTING, (f) => void (f.entry_points[1].called_by = 'src/portal/routes.js, with the order in the body.'));
 }
 
-test('a trace task is not done while a cited decision is unaccounted for, a rule cites no condition, or an api entry point has no caller, and one refusal names them all', () => {
+test('a trace task is not done while a cited decision is unaccounted for, a rule cites no condition, an api entry point has no caller, no evidence is new, or nobody else read it, and one refusal names them all', () => {
   const { dir } = repo();
   edit(dir, SUBMIT, (e) => void delete e.paths);
   edit(dir, ACTIVE, (e) => void delete e.claims[0].always);
@@ -480,6 +480,9 @@ test('a trace task is not done while a cited decision is unaccounted for, a rule
   const id = tracing(dir);
   const refused = [
     `${id} traces feat.order.submit, and is not finished.`,
+    '',
+    `No evidence on this feature was saved since the task was claimed at ${read(dir, `.feature-map/exploration/tasks/${id}.json`).claimed_at}.`,
+    'Records written before that do not count as the work of this task. Read the code again, correct the records, and write the evidence.',
     '',
     '3 lines of the cited code decide something, and nothing accounts for them:',
     `- ${SERVICE}:7  if (!isSupplierActive(supplier)) throw new Error('SUPPLIER_NOT_ACTIVE')`,
@@ -493,12 +496,16 @@ test('a trace task is not done while a cited decision is unaccounted for, a rule
     '1 entry point of type api does not say what calls it: entry.order.submit.api.',
     'Search for its callers, then run fmap set feat.order.submit entry_points.<entry point id>.called_by "<what calls it, and with which values, or what you searched when nothing does>".',
     '',
+    '1 record waits for a second reader: feat.order.submit.',
+    `Have an agent that did not write them try to break each, as protocols/second-reader.md says. Record what it found with fmap task verdict ${id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>". When nobody else can read them, complete the task with --no-second-reader "<why>".`,
+    '',
   ].join('\n');
   const done = (...args) => { const r = fmap(dir, 'task', 'done', id, '--done', 'Traced it', ...args); return [r.code, r.out]; };
   assert.deepStrictEqual(done(), [1, refused]);
   assert.deepStrictEqual(done('--force'), [1, refused]);
   assert.match(fmap(dir, 'task', 'set', id, '--state', 'complete').out, new RegExp(`Finish it with "fmap task done ${id}"`));
   finishTrace(dir);
+  fmap(dir, 'task', 'verdict', id, 'feat.order.submit', 'holds', '--note', 'An order of exactly 10 000 is submitted, order-service.js:11.');
   assert.match(done()[1], new RegExp(`^${id} is complete`));
 });
 
@@ -519,7 +526,7 @@ test('a rule shows its condition when a source one claim rests on holds a decisi
   fs.cpSync(repo().dir, dir, { recursive: true });
   finishTrace(dir);
   const id = tracing(dir);
-  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it');
+  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test');
   const rows = [
     ['the source its claim rests on holds a decision', { rests_on: ['submitOrder'] }, true],
     ['the source its claim rests on holds none', { rests_on: ['APPROVAL_THRESHOLD'] }, false],
@@ -542,4 +549,49 @@ test('a rule shows its condition when a source one claim rests on holds a decisi
   });
   const unread = done();
   assert.deepStrictEqual([unread.code, unread.out.split('\n').filter((l) => /^WARNING ev/.test(l))], [0, [`WARNING ev.order-service.submit: its paths were not checked. No folder beside ${dir} is a checkout of ${other}.`]]);
+});
+
+test('a trace task holds its work to evidence saved since it was claimed, until it goes back to the queue', () => {
+  const { dir } = repo();
+  finishTrace(dir);
+  const id = tracing(dir);
+  const file = `.feature-map/exploration/tasks/${id}.json`;
+  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test').out;
+  const claimed = read(dir, file).claimed_at;
+  assert.match(claimed, /^\d{4}-\d\d-\d\dT/);
+  assert.match(fmap(dir, 'task', 'next').out, /^Resuming/);
+  assert.strictEqual(read(dir, file).claimed_at, claimed, 'resuming keeps the time of the claim');
+  assert.match(done(), /No evidence on this feature was saved since/);
+  fmap(dir, 'task', 'set', id, '--state', 'blocked', '--stop-reason', 'Waiting');
+  fmap(dir, 'task', 'set', id, '--state', 'queued');
+  assert.ok(!('claimed_at' in read(dir, file)));
+  fmap(dir, 'task', 'next');
+  edit(dir, file, (t) => void delete t.claimed_at);
+  assert.match(done(), new RegExp(`^${id} is complete`), 'an older fmap claimed it');
+});
+
+test('a trace task waits for a verdict on its feature and on each rule and workflow saved since it was claimed, or for why nobody read them', () => {
+  const { dir } = repo();
+  const id = tracing(dir);
+  finishTrace(dir);
+  edit(dir, '.feature-map/rules/rule.supplier.active.json', () => {});
+  const run = (...args) => { const r = fmap(dir, 'task', ...args); return [r.code, r.out]; };
+  const waits = () => ((run('done', id)[1].match(/wait for a second reader: ([^\n]*)\.\n|waits for a second reader: ([^\n]*)\.\n/) || []).slice(1).find(Boolean) || '').split(', ');
+  const verdict = (...args) => run('verdict', id, ...args);
+  assert.deepStrictEqual(waits(), ['feat.order.submit', 'rule.supplier.active']);
+  assert.deepStrictEqual(verdict('rule.nope', 'holds', '--note', 'x'), [1, 'No record has the id "rule.nope".\n']);
+  assert.deepStrictEqual(verdict('rule.supplier.active', 'holds', '--note', ' '), [1, '--note says the case tried, and the code that settles it.\n']);
+  assert.deepStrictEqual(verdict('rule.supplier.active', 'fine', '--note', 'x'), [1, 'A verdict is holds, corrected, or doubtful.\n']);
+  const doubt = verdict('rule.supplier.active', 'doubtful', '--note', 'The status may be blank.');
+  assert.deepStrictEqual(doubt, [1, 'A doubtful verdict needs an open task that will settle it. Run fmap task add --target rule.supplier.active --work <review, verify, or reinvestigate> --objective "<the doubt>", then give the verdict again.\n']);
+  run('add', '--target', 'feat.order.submit', '--work', 'verify', '--objective', 'Order with a blank status');
+  assert.deepStrictEqual(verdict('rule.supplier.active', 'doubtful', '--note', 'The status may be blank.'), [0, `Recorded doubtful on rule.supplier.active in ${id}.\n`]);
+  assert.deepStrictEqual(waits(), ['feat.order.submit']);
+  verdict('rule.supplier.active', 'holds', '--note', 'A blank status is refused, rules.js:5.');
+  const held = () => read(dir, `.feature-map/exploration/tasks/${id}.json`);
+  assert.deepStrictEqual(held().verdicts.map(({ read_at: at, ...v }) => [v, /^\d{4}-/.test(at)]), [[{ record: 'rule.supplier.active', verdict: 'holds', note: 'A blank status is refused, rules.js:5.' }, true]]);
+  assert.deepStrictEqual(run('done', id, '--no-second-reader'), [1, '--no-second-reader says why nobody else read the records.\n']);
+  assert.ok(!('no_second_reader' in held()));
+  assert.match(run('done', id, '--no-second-reader', 'Subagents are off.')[1], new RegExp(`^${id} is complete`));
+  assert.strictEqual(held().no_second_reader, 'Subagents are off.');
 });

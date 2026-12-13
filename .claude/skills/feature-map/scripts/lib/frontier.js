@@ -145,7 +145,7 @@ function nextTask(map) {
   const ready = mine.filter((t) => t.state === 'queued' && t.work !== 'review' && arr(t.blocked_by).every((b) => done.has(b)));
   if (!ready.length) throw new Stop(`The frontier holds no ready task${run.scope ? ` in scope "${run.scope}"` : ''}.`, 4);
   ready.sort(rank(run.run));
-  const task = { ...ready[0], state: 'scoped', run: run.run, updated_at: now() };
+  const task = { ...ready[0], state: 'scoped', run: run.run, claimed_at: now(), updated_at: now() };
   put(map, 'exploration-task', task);
   return { task, resumed: false };
 }
@@ -174,7 +174,10 @@ function setTask(map, id, o) {
     }
     task.state = to;
     task.stop_reason = PAUSED.includes(to) ? o.stop_reason : null;
-    if (to === 'queued') task.run = null;
+    if (to === 'queued') {
+      task.run = null;
+      delete task.claimed_at;
+    }
   }
   task.completed_steps = [...arr(task.completed_steps), ...arr(o.done)];
   if (o.remaining) task.remaining = o.remaining;
@@ -204,17 +207,35 @@ function finishTask(map, id, o) {
   const remaining = o.remaining || arr(rec.data.remaining);
   if (remaining.length) throw new Stop(`${id} still lists remaining work. Queue each item with "fmap task add", then pass --no-remaining.`);
   refuseGapsLeft(map, rec.data);
-  const unread = refuseUntraced(map, rec.data);
+  const unread = refuseUntraced(map, rec.data, { unseconded: o.unseconded });
   const task = {
     ...rec.data,
     state: 'complete',
     completed_steps: [...arr(rec.data.completed_steps), ...arr(o.done)],
     remaining: [],
     evidence: [...new Set([...arr(rec.data.evidence), ...arr(o.evidence)])],
+    ...(o.unseconded ? { no_second_reader: o.unseconded } : {}),
     updated_at: now(),
   };
   put(map, 'exploration-task', task);
   return { task, unread };
+}
+
+const VERDICTS = ['holds', 'corrected', 'doubtful'];
+const SETTLES = ['review', 'verify', 'reinvestigate'];
+
+function giveVerdict(map, id, record, verdict, note) {
+  const rec = map.byId.get(id);
+  if (!rec || rec.kind !== 'exploration-task') throw new Stop(`No task has the id "${id}".`);
+  if (!map.byId.has(record)) throw new Stop(`No record has the id "${record}".`);
+  if (!VERDICTS.includes(verdict)) throw new Stop('A verdict is holds, corrected, or doubtful.');
+  if (typeof note !== 'string' || !note.trim()) throw new Stop('--note says the case tried, and the code that settles it.');
+  const { target } = rec.data;
+  const settling = [record, target, ...store.workflowsOf(map, target)];
+  if (verdict === 'doubtful' && !tasks(map).some((t) => t.state !== 'complete' && SETTLES.includes(t.work) && settling.includes(t.target))) {
+    throw new Stop(`A doubtful verdict needs an open task that will settle it. Run fmap task add --target ${record} --work <review, verify, or reinvestigate> --objective "<the doubt>", then give the verdict again.`);
+  }
+  put(map, 'exploration-task', { ...rec.data, verdicts: [...arr(rec.data.verdicts).filter((v) => v.record !== record), { record, verdict, note, read_at: now() }], updated_at: now() });
 }
 
 // Completes an open task whose work was done outside a run, such as while answering a question.
@@ -239,4 +260,4 @@ function closeTask(map, id, o) {
   return task;
 }
 
-module.exports = { closeIgnored, finishTask, rank, closeTask, ORDER, PAUSED, IN_PROGRESS, Stop, tasks, checkpoints, latest, score, addTask, startRun, checkpoint, nextTask, setTask };
+module.exports = { closeIgnored, finishTask, giveVerdict, rank, closeTask, ORDER, PAUSED, IN_PROGRESS, Stop, tasks, checkpoints, latest, score, addTask, startRun, checkpoint, nextTask, setTask };

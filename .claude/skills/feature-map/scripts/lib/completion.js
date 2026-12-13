@@ -1,5 +1,6 @@
 'use strict';
-const { Stop, arr, dataOf, kindOf, live, restsOn } = require('./store');
+const fs = require('fs');
+const { Stop, arr, kindOf, live, restsOn } = require('./store');
 const { liveEvidence, resolve } = require('./graph');
 const { cited, decisions, range, recordsOf, survey } = require('./paths');
 const { plural, cut } = require('./prose');
@@ -25,16 +26,26 @@ function rulesWithNoCondition(map, records) {
   });
 }
 
-function refuseUntraced(map, task, { closing = false } = {}) {
+function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
   const feature = tracedFeature(map, task);
   if (!feature || (closing && (feature.knowledge || {}).assessment === 'discovered')) return [];
   const { id } = feature;
   const records = recordsOf(map, id);
+  const claimed = closing || !task.claimed_at ? null : Date.parse(task.claimed_at);
+  const savedSince = (record) => claimed !== null && fs.statSync(map.byId.get(record).file).mtimeMs >= claimed;
+  const traced = records.filter((r) => !kindOf(map, r, 'outcome'));
+  const idle = claimed !== null && !liveEvidence(map).some((e) => arr(e.claims).some((c) => traced.includes(c.record)) && savedSince(e.id));
+  const judged = arr(task.verdicts).map((v) => v.record);
+  const unjudged = closing || unseconded ? [] : traced.filter((r) => (r === id || savedSince(r)) && !judged.includes(r));
   const { paths, skipped } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
   const rules = rulesWithNoCondition(map, records);
   const unexplained = closing ? [] : arr(feature.entry_points).filter((e) => e.type === 'api' && !e.called_by).map((e) => e.id);
   const problems = [
+    idle && [
+      `No evidence on this feature was saved since the task was claimed at ${task.claimed_at}.`,
+      'Records written before that do not count as the work of this task. Read the code again, correct the records, and write the evidence.',
+    ],
     left.length && [
       `${plural(left.length, 'line')} of the cited code ${left.length === 1 ? 'decides' : 'decide'} something, and nothing accounts for ${left.length === 1 ? 'it' : 'them'}:`,
       ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}`),
@@ -48,6 +59,10 @@ function refuseUntraced(map, task, { closing = false } = {}) {
     unexplained.length && [
       `${plural(unexplained.length, 'entry point')} of type api ${unexplained.length === 1 ? 'does' : 'do'} not say what calls ${unexplained.length === 1 ? 'it' : 'them'}: ${unexplained.join(', ')}.`,
       `Search for ${unexplained.length === 1 ? 'its' : 'their'} callers, then run fmap set ${id} entry_points.<entry point id>.called_by "<what calls it, and with which values, or what you searched when nothing does>".`,
+    ],
+    unjudged.length && [
+      `${plural(unjudged.length, 'record waits', 'records wait')} for a second reader: ${unjudged.join(', ')}.`,
+      `Have an agent that did not write them try to break each, as protocols/second-reader.md says. Record what it found with fmap task verdict ${task.id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>". When nobody else can read them, complete the task with --no-second-reader "<why>".`,
     ],
   ].filter(Boolean);
   if (problems.length) throw new Stop([`${task.id} traces ${id}, and is not finished.`, ...problems.map((p) => p.join('\n'))].join('\n\n'));

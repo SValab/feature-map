@@ -131,9 +131,18 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   pass while it is open, and a listed warning after it is complete
   task next                                      Resume the interrupted task, or claim the best queued one
   task done <id> [--done <step>]... [--evidence <id or a,b>]... [--no-remaining] [--force]
+            [--no-second-reader <why>]
                                                   Validate, complete a claimed task from any state, and checkpoint. --evidence takes one id or a comma list.
                                                   Refuses while evidence the task wrote has a warning, unless --force,
-                                                  and while a gap the task covers remains, other than a warning
+                                                  and while a gap the task covers remains, other than a warning.
+                                                  Refuses a trace task until evidence was saved since it was claimed,
+                                                  fmap paths finds nothing unaccounted for, each rule cites its
+                                                  condition, each api entry point has called_by, and each record has
+                                                  a verdict, or --no-second-reader says why there is none
+  task verdict <task id> <record id> <holds|corrected|doubtful> --note <text>
+                                                  Keep what a second reader found on a record of a trace task. --note
+                                                  says the case tried, and the code that settles it. A new verdict on
+                                                  a record replaces the one before it
   task set <id> [--state <s>] [--done <step>]... [--remaining <item>]... [--no-remaining]
            [--evidence <id or a,b>]... [--stop-reason <text>] [--note <text>]
                                                   --note adds dated words to the task and leaves its objective
@@ -981,6 +990,7 @@ const commands = {
       });
       say(`${task.id} is ${task.state}.`);
     } else if (sub === 'done') {
+      if (one('no-second-reader') === true) throw new Stop('--no-second-reader says why nobody else read the records.');
       const { warnings } = validateMap(checked(map));
       // Warnings on the records this task wrote, while they may still be corrected. Once the task is complete,
       // its evidence keeps its sources and claims.
@@ -1024,10 +1034,13 @@ const commands = {
       }).map((r) => r.data.id);
       const why = runnable ? `This run can run the product with ${runtime.trim()}, so each rule needs evidence from it` : 'Each carries a high or critical concern';
       if (unproven.length) throw new Stop(`${unproven.join(', ')} ${unproven.length > 1 ? 'were' : 'was'} not observed on the running product. ${why}. Prove it with the runtime you named at "explore start". If the product cannot run now, run "fmap task add --work verify --target ${target} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot run now>'".`);
-      const { task, unread } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null });
+      const { task, unread } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null, unseconded: one('no-second-reader') });
       for (const s of unread) say(`WARNING ${unchecked(s)}`);
       const cp = frontier.checkpoint(map, { note: `Completed ${task.id}` });
       say(`${task.id} is complete. Wrote ${cp.id}.`);
+    } else if (sub === 'verdict') {
+      frontier.giveVerdict(map, pos[2] || '', pos[3] || '', pos[4], one('note'));
+      say(`Recorded ${pos[4]} on ${pos[3]} in ${pos[2]}.`);
     } else if (sub === 'close') {
       const task = frontier.closeTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds() });
       say(`${task.id} is complete.`);
@@ -1045,7 +1058,7 @@ const commands = {
         for (const n of arr(t.notes)) say(`  note ${store.day(n.added_at)}: ${n.text}`);
       }
       if (!rows.length) say('No tasks.');
-    } else throw new Stop('Usage: fmap task add|next|set|done|close|list');
+    } else throw new Stop('Usage: fmap task add|next|set|verdict|done|close|list');
   },
 
   checkpoint() {
