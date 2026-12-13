@@ -10,6 +10,7 @@ const { PLACEHOLDER, read, write, edit, fmap, validates, git, copy, repo, reject
 test('a claim that rests on some sources is flagged only by a change to them', () => {
   const { dir, commit } = repo();
   edit(dir, E + 'ev.order-service.submit.json', (e) => {
+    delete e.paths;
     e.claims.find((c) => c.record === 'flow.order.submit').rests_on = ['submitOrder'];
     e.claims.find((c) => c.record === 'rule.order.approval-threshold').rests_on = ['APPROVAL_THRESHOLD'];
   });
@@ -98,6 +99,7 @@ test('rests_on names the symbol of one source of the same evidence', () => {
 test('rests_on names a source by path and symbol when two sources share the symbol, and follows a moved file', () => {
   const { dir, commit } = repo();
   const share = (names) => edit(dir, E + 'ev.order-service.submit.json', (e) => {
+    delete e.paths;
     e.sources = e.sources.filter((s) => s.path !== 'src/portal/routes.js').concat({ path: 'src/portal/routes.js', symbol: 'submitOrder', lines: '8' });
     e.claims.find((c) => c.record === 'feat.order.submit').rests_on = [names[0]];
     e.claims.find((c) => c.record === 'flow.order.submit').rests_on = [names[1]];
@@ -130,6 +132,7 @@ test('rests_on names a source with no symbol, such as a compiled library, by its
   const built = commit('add the compiled library');
   edit(dir, E + 'ev.order-service.submit.json', (e) => {
     e.commit = built;
+    delete e.paths;
     e.sources.push({ path: 'bin/portal.dll' });
     e.claims.find((c) => c.record === 'feat.order.submit').rests_on = ['bin/portal.dll'];
     e.claims.find((c) => c.record === 'flow.order.submit').rests_on = ['submitOrder'];
@@ -151,6 +154,7 @@ test('reaffirm carries a rests_on path to the new path of a moved file with no s
   const built = commit('add the compiled library');
   edit(dir, E + 'ev.order-service.submit.json', (e) => {
     e.commit = built;
+    delete e.paths;
     e.sources.push({ path: 'bin/portal.dll' });
     e.claims.find((c) => c.record === 'feat.order.submit').rests_on = ['bin/portal.dll'];
     e.claims.find((c) => c.record === 'flow.order.submit').rests_on = ['bin/portal.dll', 'submitOrder'];
@@ -465,7 +469,7 @@ test('a claim of absence cites a whole procedure or a whole file', () => {
   const service = path.join(decorated.dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace('function submitOrder', '@audited\n@role_required("buyer")\nfunction submitOrder'));
   const head = decorated.commit('decorate submitOrder');
-  edit(decorated.dir, E + 'ev.order-service.submit.json', (e) => void (absent(e), (e.commit = head), (e.sources[1].lines = '6-16')));
+  edit(decorated.dir, E + 'ev.order-service.submit.json', (e) => void (absent(e), delete e.paths, (e.commit = head), (e.sources[1].lines = '6-16')));
   const under = fmap(decorated.dir, 'validate');
   assert.strictEqual(under.code, 0, under.out);
   edit(decorated.dir, E + 'ev.order-service.submit.json', (e) => void (e.sources[1].lines = '5-16'));
