@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const store = require('./store');
 const schema = require('./schema');
 const { gaps, covers } = require('./gaps');
-const { tracedFeature, refuseUntraced } = require('./completion');
+const { tracedFeature, entriesNaming, refuseNamed, refuseUntraced } = require('./completion');
 const { SCHEMA_VERSION, Stop, arr, of, put, now } = store;
 
 const ORDER = ['queued', 'scoped', 'tracing', 'verifying', 'reconciled', 'complete'];
@@ -129,7 +129,7 @@ function checkpoint(map, { note, limitations }) {
 // batches of a working-notes folder after one discover task found it holds no product. Returns those tasks.
 function closeIgnored(map) {
   const ignored = store.ignored(map.manifest);
-  const closed = tasks(map).filter((t) => (t.state === 'queued' || IN_PROGRESS.includes(t.state)) && t.work === 'discover' && t.scope && ignored(t.target === t.scope ? t.scope : `${t.scope}/`));
+  const closed = tasks(map).filter((t) => (t.state === 'queued' || IN_PROGRESS.includes(t.state)) && t.work === 'discover' && t.scope && ignored(t.target === t.scope ? t.scope : `${t.scope}/`) && !entriesNaming(map, t.id).length);
   for (const t of closed) {
     put(map, 'exploration-task', { ...t, state: 'complete', completed_steps: [...arr(t.completed_steps), `The manifest's ignore list covers ${t.scope}, so it holds no product.`], updated_at: now() });
   }
@@ -170,6 +170,7 @@ function setTask(map, id, o) {
   if (to && to !== task.state) {
     if (task.state === 'complete') throw new Stop(`${id} is complete. Queue a new task for further work.`);
     if (to === 'complete' && tracedFeature(map, task)) throw new Stop(`${id} traces ${task.target}, and completing it checks what the trace left out. Finish it with "fmap task done ${id}".`);
+    if (to === 'complete') refuseNamed(map, id);
     if (PAUSED.includes(to)) {
       if (!o.stop_reason) throw new Stop(`Moving a task to ${to} needs --stop-reason.`);
       if (!PAUSED.includes(task.state)) task.resume_state = task.state;
@@ -218,6 +219,7 @@ function finishTask(map, id, o) {
   const remaining = o.remaining || arr(rec.data.remaining);
   if (remaining.length) throw new Stop(`${id} still lists remaining work. Queue each item with "fmap task add", then pass --no-remaining.`);
   refuseGapsLeft(map, rec.data);
+  refuseNamed(map, id);
   const empty = untraced(map);
   if (empty.length) throw new Stop(`These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
   const unread = refuseUntraced(map, rec.data, { unseconded: o.unseconded });
@@ -258,6 +260,7 @@ function closeTask(map, id, o) {
   if (rec.data.state === 'complete') throw new Stop(`${id} is already complete.`);
   if (!arr(o.done).length) throw new Stop('Closing a task needs --done "<what was established>".');
   refuseGapsLeft(map, rec.data);
+  refuseNamed(map, id);
   refuseUntraced(map, rec.data, { closing: true });
   const task = {
     ...rec.data,

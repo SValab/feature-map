@@ -530,6 +530,12 @@ function scopeOf(source, declared) {
 
 const within = (scope, line) => scope.some((r) => holds(r, line));
 
+function lapse(map, { task }) {
+  const rec = map.byId.get(task);
+  if (!task || (rec && rec.data.state !== 'complete')) return null;
+  return `${task} ${rec ? 'is complete' : 'does not exist'}`;
+}
+
 const traces = (map) => liveEvidence(map).filter((e) => e.type === 'source_trace' && e.commit);
 
 function survey(map, records) {
@@ -550,7 +556,10 @@ function survey(map, records) {
         const resting = arr(e.claims).filter((c) => restsOn(c, s));
         if (!resting.length || resting.some((c) => !c.absence)) f.scopes.push({ evidence: e.id, ranges: scopeOf(s, declared) });
       }
-      for (const p of arr(e.paths)) if (p.path === file && !f.entries.has(p.line)) f.entries.set(p.line, p);
+      for (const entry of arr(e.paths).filter((p) => p.path === file)) {
+        const lapsed = lapse(map, entry);
+        if (!(f.entries.get(entry.line) || {}).entry) f.entries.set(entry.line, lapsed ? { lapsed } : { entry });
+      }
     }
   }
   const paths = [...files.values()].flatMap(({ text, scopes, entries, ...file }) => {
@@ -564,7 +573,7 @@ function survey(map, records) {
       ...l,
       evidence: [...new Set(scopes.filter((s) => within(s.ranges, l.line)).map((s) => s.evidence))],
       procedure: outer.find((p) => holds(p, l.line)),
-      entry: entries.get(l.line),
+      ...entries.get(l.line),
     }));
   });
   return { paths, skipped };

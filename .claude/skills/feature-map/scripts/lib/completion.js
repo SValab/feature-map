@@ -26,6 +26,19 @@ function rulesWithNoCondition(map, records) {
   });
 }
 
+const entriesNaming = (map, id) => liveEvidence(map).flatMap((e) => arr(e.paths).flatMap((p, i) => (p.task === id ? [`${e.id} paths.${i}: ${p.path}:${p.line}`] : [])));
+
+function refuseNamed(map, id) {
+  const named = entriesNaming(map, id);
+  if (named.length) {
+    throw new Stop([
+      `${id} still accounts for ${plural(named.length, 'line')} of code, and a complete task accounts for none:`,
+      ...named.map((n) => `- ${n}`),
+      'Replace each entry with the record that describes the path, or with another open task, as in fmap set <evidence id> paths.<n> \'{"path": "<path>", "line": <line>, "record": "<record id>", "means": "<what happens on this path>"}\' --json.',
+    ].join('\n'));
+  }
+}
+
 function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
   const feature = tracedFeature(map, task);
   if (!feature || (closing && (feature.knowledge || {}).assessment === 'discovered')) return [];
@@ -48,7 +61,7 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
     ],
     left.length && [
       `${plural(left.length, 'line')} of the cited code ${left.length === 1 ? 'decides' : 'decide'} something, and nothing accounts for ${left.length === 1 ? 'it' : 'them'}:`,
-      ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}`),
+      ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}${p.lapsed ? ` (${p.lapsed})` : ''}`),
       ...(left.length > SHOWN ? [`and ${left.length - SHOWN} more.`] : []),
       `Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths ${id} lists every line, and fmap paths ${id} --json prints entries to complete.`,
     ],
@@ -73,4 +86,4 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
   return skipped;
 }
 
-module.exports = { tracedFeature, refuseUntraced };
+module.exports = { tracedFeature, entriesNaming, refuseNamed, refuseUntraced };

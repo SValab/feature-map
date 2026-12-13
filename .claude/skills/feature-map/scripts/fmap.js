@@ -136,7 +136,8 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
             [--no-second-reader <why>]
                                                   Validate, complete a claimed task from any state, and checkpoint. --evidence takes one id or a comma list.
                                                   Refuses while evidence the task wrote has a warning, unless --force,
-                                                  and while a gap the task covers remains, other than a warning.
+                                                  while a gap the task covers remains, other than a warning, and while
+                                                  the paths of live evidence name the task for a line.
                                                   Refuses a trace task until evidence was saved since it was claimed,
                                                   fmap paths finds nothing unaccounted for, each rule cites its
                                                   condition, each api entry point has called_by, and each record has
@@ -926,7 +927,7 @@ const commands = {
         if (head !== last) say(`${last && '\n'}${head}`);
         last = head;
         const e = p.entry;
-        const mark = e ? e.record || e.task || `technical (${e.technical})` : 'NOT ACCOUNTED FOR';
+        const mark = e ? e.record || e.task || `technical (${e.technical})` : `NOT ACCOUNTED FOR${p.lapsed ? ` (${p.lapsed})` : ''}`;
         say(`  ${p.line}  ${mark}: ${cut(p.text)}${p.conditions > 1 ? ` (${p.conditions} conditions)` : ''}${p.call ? ` (calls ${p.call})` : ''}`);
       }
       if (mine.length) say('');

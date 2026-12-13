@@ -344,6 +344,7 @@ test('a call line names the procedure of the same file it calls, when that proce
 
 const SUBMIT = E + 'ev.order-service.submit.json';
 const SERVICE = 'src/orders/order-service.js';
+const OPEN = '.feature-map/exploration/tasks/task.f0f23454.json';
 const entry = (line, rest) => ({ path: SERVICE, line, ...rest });
 const errorsOn = (dir, id) => fmap(dir, 'validate').out.split('\n').filter((l) => l.startsWith('ERROR') && l.includes(`/${id}.json: `)).map((l) => l.slice(l.indexOf('.json: ') + 7));
 
@@ -432,7 +433,16 @@ test('fmap paths prints the decision and call lines of the cited code by procedu
   assert.deepStrictEqual([json.code, JSON.parse(json.stdout)], [2, {
     'ev.order-service.submit': [{ path: SERVICE, line: 8, text: "if (!order.lines || order.lines.length === 0) throw new Error('EMPTY_ORDER')" }],
   }]);
-  edit(dir, SUBMIT, (e) => void (e.paths = [...entries, entry(8, { task: 'task.gone' })]));
+  const eighth = (task, state) => {
+    edit(dir, SUBMIT, (e) => void (e.paths = [...entries, entry(8, { task })]));
+    edit(dir, OPEN, (t) => void (t.state = state));
+    return fmap(dir, 'paths', 'feat.order.submit').out.split('\n').find((l) => l.startsWith('  8  ')).split(': ')[0];
+  };
+  assert.deepStrictEqual([['task.gone', 'queued'], ['task.f0f23454', 'complete'], ['task.f0f23454', 'queued']].map(([task, state]) => eighth(task, state)), [
+    '  8  NOT ACCOUNTED FOR (task.gone does not exist)',
+    '  8  NOT ACCOUNTED FOR (task.f0f23454 is complete)',
+    '  8  task.f0f23454',
+  ]);
   const all = fmap(dir, 'paths', 'ev.order-service.submit');
   assert.deepStrictEqual([all.code, all.out.trim().split('\n').pop()], [0, '3 of 3 paths accounted for']);
   assert.deepStrictEqual(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout), {});
@@ -513,6 +523,37 @@ test('evidence of another repository is read from a checkout beside the source, 
   const other = 'https://example.com/other.git';
   assert.deepStrictEqual(run({ repository: other }), [0, [`WARNING ev.save.read: its paths were not checked. No folder beside the source repository is a checkout of ${other}.`, '0 of 0 paths accounted for']]);
   assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} beside the source repository does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
+});
+
+test('a task that live evidence names for a line is not completed until that entry names something else', () => {
+  const { dir } = repo();
+  fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  const add = (target, ...args) => fmap(dir, 'task', 'add', '--target', target, '--work', 'discover', '--objective', `Read ${target}`, ...args).out.match(/task\.[a-z0-9-]+/)[0];
+  const id = add('src/shared', '--scope', 'src/shared', '--importance', '5');
+  edit(dir, SUBMIT, (e) => {
+    e.paths[0] = entry(7, { task: id });
+    e.paths[1] = entry(8, { task: id });
+  });
+  assert.match(fmap(dir, 'task', 'next').out, new RegExp(`Claimed ${id}`));
+  const run = (...args) => { const r = fmap(dir, 'task', ...args); return [r.code, r.out]; };
+  const refused = [1, [
+    `${id} still accounts for 2 lines of code, and a complete task accounts for none:`,
+    `- ev.order-service.submit paths.0: ${SERVICE}:7`,
+    `- ev.order-service.submit paths.1: ${SERVICE}:8`,
+    'Replace each entry with the record that describes the path, or with another open task, as in fmap set <evidence id> paths.<n> \'{"path": "<path>", "line": <line>, "record": "<record id>", "means": "<what happens on this path>"}\' --json.',
+    '',
+  ].join('\n')];
+  assert.deepStrictEqual(run('done', id, '--done', 'Read it'), refused);
+  assert.deepStrictEqual(run('close', id, '--done', 'Read it'), refused);
+  for (const state of ['tracing', 'verifying', 'reconciled']) run('set', id, '--state', state);
+  assert.deepStrictEqual(run('set', id, '--state', 'complete'), refused);
+  fmap(dir, 'ignore', 'src/shared');
+  assert.match(run('next')[1], new RegExp(`^Resuming ${id}`), 'the ignore list does not complete it either');
+  edit(dir, OPEN, (t) => Object.assign(t, { state: 'complete', evidence: ['ev.order-service.submit'] }));
+  const set = (n, rest) => fmap(dir, 'set', 'ev.order-service.submit', `paths.${n}`, JSON.stringify(entry(n + 7, rest)), '--json').out;
+  const replaced = 'Set paths.N of ev.order-service.submit.\n';
+  assert.deepStrictEqual([set(0, { record: 'flow.order.submit', means: 'It is refused.' }), set(1, { technical: 'A guard.' })], [0, 1].map((n) => replaced.replace('N', n)), 'evidence of a complete task takes the new entries');
+  assert.match(run('next')[1], new RegExp(`^Closed ${id}`));
 });
 
 function tracing(dir) {
