@@ -1,6 +1,7 @@
 'use strict';
 const schema = require('./schema');
 const { arr, stepsById, live, openDiscrepancy, dataOf, kindOf } = require('./store');
+const { liveEvidence } = require('./graph');
 const { LIMIT, sentences, words, tooLong, plural } = require('./prose');
 const { BUDGET, overBudget } = require('./svg');
 const { sizeOf } = require('./diagram');
@@ -79,13 +80,17 @@ function defects(d) {
 const unmarked = (d) => defects(d).filter((x) => typeof x.security !== 'boolean');
 const unowned = (d) => arr(d.parameters).map((p, i) => ({ ...p, at: `parameters.${i}` })).filter((p) => p.setting && !p.set_by);
 
+const discovered = (d) => (d.knowledge || {}).assessment === 'discovered';
+const undescribed = (d, map) => ![...arr(d.workflows), ...arr(d.rules)].some((id) => dataOf(map, id) && live(dataOf(map, id)))
+  && !liveEvidence(map).some((e) => arr(e.claims).some((c) => c.record === d.id));
+
 const GAP_RULES = [
   {
     kind: 'feature',
     gap: 'trace',
     level: 'warning',
-    missing: (d) => (d.knowledge || {}).assessment === 'discovered',
-    text: () => 'the feature is discovered and nothing more, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.',
+    missing: (d, map) => discovered(d) || undescribed(d, map),
+    text: (d) => `the feature ${discovered(d) ? 'is discovered and nothing more' : 'has no workflow, no rule, and no evidence'}, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.`,
   },
   {
     kind: 'outcome',

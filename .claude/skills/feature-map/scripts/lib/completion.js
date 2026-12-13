@@ -42,7 +42,7 @@ function refuseNamed(map, id) {
 
 function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}) {
   const feature = tracedFeature(map, task);
-  if (!feature || (closing && (feature.knowledge || {}).assessment === 'discovered')) return [];
+  if (!feature) return [];
   const { id } = feature;
   const records = recordsOf(map, id);
   const claimed = closing || !task.claimed_at ? null : Date.parse(task.claimed_at);

@@ -486,6 +486,7 @@ test('fmap new prints a skeleton, or writes one whose empty fields fail until fi
   assert.strictEqual(fmap(dir, 'new', 'feature', 'rule.wrong').code, 1);
   const feature = read(dir, F + 'feat.order.cancel.json');
   assert.ok(!('review' in feature), JSON.stringify(feature));
+  assert.strictEqual(feature.knowledge.assessment, 'discovered');
   const skeleton = fmap(dir, 'validate').out;
   assert.match(skeleton, /feat\.order\.cancel\.json: summary: must not be empty/);
   assert.ok('classification' in feature && 'entry_points' in feature && 'rules' in feature, 'a feature skeleton holds every field a feature may have');

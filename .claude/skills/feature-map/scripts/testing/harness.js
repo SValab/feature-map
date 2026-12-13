@@ -92,6 +92,8 @@ function rejects(pattern, change) {
   assert.match(r.out, pattern);
 }
 
+const claims = (dir, ...features) => edit(dir, `${E}ev.supplier-service.lifecycle.json`, (e) => void e.claims.push(...features.map((record) => ({ record, claim: 'A person can do this.' }))));
+
 // Claims the next task and finishes it.
 function finishNextTask(dir) {
   const r = fmap(dir, 'task', 'next');
@@ -388,6 +390,7 @@ module.exports = {
   repo,
   fixtureRepo,
   rejects,
+  claims,
   finishNextTask,
   F,
   E,

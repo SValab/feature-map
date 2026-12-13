@@ -63,7 +63,7 @@ const STEPS = [
   },
   (map) => {
     const n = frontier.queueTraces(map, 'migration');
-    return n ? `Queued a trace task for ${plural(n, 'feature')} that ${n === 1 ? 'is' : 'are'} discovered and nothing more, so ${n === 1 ? 'its manual page is' : 'their manual pages are'} empty.` : null;
+    return n ? `Queued a trace task for ${plural(n, 'feature')} whose manual ${n === 1 ? 'page is' : 'pages are'} empty.` : null;
   },
   queueFillTasks,
   queueExceptionChecks,

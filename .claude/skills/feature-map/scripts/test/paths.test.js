@@ -618,7 +618,7 @@ test('a trace task is not done while a cited decision is unaccounted for, a rule
   assert.match(done()[1], new RegExp(`^${id} is complete`));
 });
 
-test('closing a trace task holds a described feature to its paths and conditions, and a discovered one to neither', () => {
+test('closing a trace task holds its feature to its paths and conditions, and is refused while the feature keeps an empty page', () => {
   const { dir } = repo();
   edit(dir, SUBMIT, (e) => void delete e.paths);
   edit(dir, SUBMITTING, (f) => void delete f.entry_points[1].called_by);
@@ -627,6 +627,8 @@ test('closing a trace task holds a described feature to its paths and conditions
   const refused = close();
   assert.deepStrictEqual([refused.code, /3 lines of the cited code/.test(refused.out), /entry point/.test(refused.out)], [1, true, false]);
   edit(dir, SUBMITTING, (f) => void (f.knowledge.assessment = 'discovered'));
+  assert.deepStrictEqual([close().code, close().out], [1, `${id} traces feat.order.submit, whose manual page is still empty. Trace it: claim the task with "fmap task next", and finish it with "fmap task done ${id}". When the product no longer does this, run fmap set feat.order.submit lifecycle.status removed, then close the task again.\n`]);
+  edit(dir, SUBMITTING, (f) => void (f.lifecycle.status = 'removed'));
   assert.strictEqual(close().code, 0);
 });
 
@@ -748,23 +750,25 @@ const TRACES = (origin) => [
   ['feat.supplier.suspend', 'Trace Suspend Supplier: its steps, rules, refusals, and endings', 'domain.supplier-management', origin, 'queued'],
 ];
 
-test('a discovered feature with no open trace task draws a warning and holds every task open, until one command queues its trace', () => {
+test('a feature that is discovered, or that nothing describes, draws a warning and holds every task open, until one command queues its trace', () => {
   const dir = copy();
   fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
   fmap(dir, 'task', 'add', '--target', 'src/shared', '--work', 'discover', '--objective', 'Read the shared code', '--importance', '5');
   const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
-  discover(dir, 'feat.supplier.register', 'feat.supplier.suspend');
+  discover(dir, 'feat.supplier.suspend');
+  edit(dir, `${E}ev.supplier-service.lifecycle.json`, (e) => void e.claims.shift());
+  edit(dir, `${F}feat.supplier.register.json`, (f) => void (f.knowledge.assessment = 'inferred'));
   fmap(dir, 'task', 'add', '--target', 'feat.supplier.register', '--work', 'reinvestigate', '--objective', 'Read it again');
   const warned = () => fmap(dir, 'validate').out.split('\n').filter((l) => l.includes(': trace: '));
-  assert.deepStrictEqual(warned(), ['register', 'suspend'].map((f) => `WARNING ${F}feat.supplier.${f}.json: trace: the feature is discovered and nothing more, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.`));
+  assert.deepStrictEqual(warned(), [['register', 'has no workflow, no rule, and no evidence'], ['suspend', 'is discovered and nothing more']].map(([f, why]) => `WARNING ${F}feat.supplier.${f}.json: trace: the feature ${why}, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.`));
   const nothing = fmap(dir, 'task', 'add', '--target', 'feat.supplier.suspend', '--work', 'fill', '--objective', 'Fill it');
   assert.match(nothing.out, /^Nothing added\. feat\.supplier\.suspend has no gaps/);
   const done = () => { const r = fmap(dir, 'task', 'done', id, '--done', 'Read it'); return [r.code, r.out.split('\n').filter((l) => !l.startsWith('WARNING')).join('\n')]; };
-  assert.deepStrictEqual(done(), [1, 'These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: feat.supplier.register, feat.supplier.suspend. Run fmap task add --untraced, then complete the task again.\n']);
+  assert.deepStrictEqual(done(), [1, 'These features have an empty manual page, and no open task traces them: feat.supplier.register, feat.supplier.suspend. Run fmap task add --untraced, then complete the task again.\n']);
   const untraced = () => { const r = fmap(dir, 'task', 'add', '--untraced'); return [r.code, r.out]; };
-  assert.deepStrictEqual(untraced(), [0, 'Queued 2 trace tasks, one for each discovered feature that had none.\n']);
+  assert.deepStrictEqual(untraced(), [0, 'Queued 2 trace tasks, one for each feature with an empty manual page that had none.\n']);
   assert.deepStrictEqual(traces(dir), TRACES('exploration'));
-  assert.deepStrictEqual(untraced(), [0, 'Queued 0 trace tasks, one for each discovered feature that had none.\n']);
+  assert.deepStrictEqual(untraced(), [0, 'Queued 0 trace tasks, one for each feature with an empty manual page that had none.\n']);
   assert.deepStrictEqual(warned(), []);
   assert.strictEqual(done()[0], 0);
 });
@@ -782,7 +786,7 @@ test('migrate queues a trace task, and no fill task, for each discovered feature
   const dir = copy();
   discover(dir, 'feat.supplier.register', 'feat.supplier.suspend');
   const r = fmap(dir, 'migrate');
-  assert.match(r.out, /^Queued a trace task for 2 features that are discovered and nothing more, so their manual pages are empty\.$/m);
+  assert.match(r.out, /^Queued a trace task for 2 features whose manual pages are empty\.$/m);
   assert.doesNotMatch(r.out, /fill tasks/);
   assert.deepStrictEqual(traces(dir), TRACES('migration'));
   assert.doesNotMatch(fmap(dir, 'migrate').out, /Queued/);

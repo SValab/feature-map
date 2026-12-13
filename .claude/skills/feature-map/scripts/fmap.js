@@ -130,8 +130,9 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
            [--importance 1-5] [--uncertainty 1-5] [--cost 1-5] [--blocked-by <task>]... [--mandatory]
                                                   A fill task lists the target's gaps, and fmap validate lets them
                                                   pass while it is open, and a listed warning after it is complete
-  task add --untraced                             Queue a trace task for each discovered feature that has none. fmap task
-                                                  done refuses every task while one has none
+  task add --untraced                             Queue a trace task for each feature with an empty manual page that has
+                                                  none: one marked discovered, or one with no workflow, rule, or evidence.
+                                                  fmap task done refuses every task while one has none
   task next                                      Resume the interrupted task, or claim the best queued one
   task done <id> [--done <step>]... [--evidence <id or a,b>]... [--no-remaining] [--force]
             [--no-second-reader <why>] [--no-paths <why>]
@@ -593,7 +594,7 @@ const commands = {
         component: () => ({ ...base, type: '', name: named.name, summary: '', modules: [], uses: [], aliases: [], ...live, ...known }),
         feature: () => ({
           ...named, parent: '', aliases: [], ...live, classification: { domain: '', capability: '', modules: [] }, actors: [], preconditions: [], observations: [],
-          entry_points: [{ id: 'entry.', type: '', description: '' }], workflows: [], rules: [], ...known,
+          entry_points: [{ id: 'entry.', type: '', description: '' }], workflows: [], rules: [], ...known, knowledge: { ...known.knowledge, assessment: 'discovered' },
         }),
         workflow: () => ({ ...named, aliases: [], ...live, triggers: [], actors: [], entry_steps: [], steps: [], transitions: [], rules: [], external_effects: [], ...known }),
         rule: () => {
@@ -960,7 +961,7 @@ const commands = {
       return ids;
     };
     if (sub === 'add' && opt.untraced) {
-      say(`Queued ${plural(frontier.queueTraces(map, 'exploration'), 'trace task')}, one for each discovered feature that had none.`);
+      say(`Queued ${plural(frontier.queueTraces(map, 'exploration'), 'trace task')}, one for each feature with an empty manual page that had none.`);
     } else if (sub === 'add') {
       const work = need('work');
       const { task, duplicate } = frontier.addTask(map, {

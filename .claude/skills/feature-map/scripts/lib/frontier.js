@@ -69,7 +69,7 @@ function addTask(map, t) {
   return { task, duplicate: false };
 }
 
-const untraced = (map) => gaps(map).filter((g) => g.gap === 'trace' && !tasks(map).some((t) => covers(t, g))).map((g) => g.record);
+const untraced = (map, closing) => gaps(map).filter((g) => g.gap === 'trace' && !tasks(map).some((t) => t.id !== closing && covers(t, g))).map((g) => g.record);
 
 function queueTraces(map, origin) {
   const ids = untraced(map);
@@ -221,7 +221,7 @@ function finishTask(map, id, o) {
   refuseGapsLeft(map, rec.data);
   refuseNamed(map, id);
   const empty = untraced(map);
-  if (empty.length) throw new Stop(`These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
+  if (empty.length) throw new Stop(`These features have an empty manual page, and no open task traces them: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
   const warnings = refuseUntraced(map, rec.data, o);
   const task = {
     ...rec.data,
@@ -260,6 +260,8 @@ function closeTask(map, id, o) {
   if (!rec || rec.kind !== 'exploration-task') throw new Stop(`No task has the id "${id}".`);
   if (rec.data.state === 'complete') throw new Stop(`${id} is already complete.`);
   if (!arr(o.done).length) throw new Stop('Closing a task needs --done "<what was established>".');
+  const { target } = rec.data;
+  if (tracedFeature(map, rec.data) && untraced(map, id).includes(target)) throw new Stop(`${id} traces ${target}, whose manual page is still empty. Trace it: claim the task with "fmap task next", and finish it with "fmap task done ${id}". When the product no longer does this, run fmap set ${target} lifecycle.status removed, then close the task again.`);
   refuseGapsLeft(map, rec.data);
   refuseNamed(map, id);
   refuseUntraced(map, rec.data, { ...o, closing: true });

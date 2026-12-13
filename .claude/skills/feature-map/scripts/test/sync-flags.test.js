@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { SCHEMA_VERSION } = require('../lib/store');
 const frontier = require('../lib/frontier');
-const { PLACEHOLDER, read, write, edit, fmap, validates, git, copy, repo, rejects, openSync, F, E } = require('../testing/harness');
+const { PLACEHOLDER, read, write, edit, claims, fmap, validates, git, copy, repo, rejects, openSync, F, E } = require('../testing/harness');
 
 test('a claim that rests on some sources is flagged only by a change to them', () => {
   const { dir, commit } = repo();
@@ -592,7 +592,10 @@ test('sync complete refuses after a change to the handovers on the main route, u
   const like = (rel, changes) => ({ ...read(r.dir, rel), ...changes });
   const record = (folder, data) => write(r.dir, `.feature-map/${folder}/${data.id}.json`, data);
   const area = (id, name) => record('domains', like('.feature-map/domains/domain.procurement.json', { id, name, summary: `Work in ${name}.` }));
-  const task = (id, name, domain, capability) => record('features', like(F + 'feat.supplier.suspend.json', { id, name, summary: `Staff ${name.toLowerCase()}.`, classification: { domain, capability }, rules: [], knowledge: { coverage: 'partial', assessment: 'inferred' } }));
+  const task = (id, name, domain, capability) => {
+    record('features', like(F + 'feat.supplier.suspend.json', { id, name, summary: `Staff ${name.toLowerCase()}.`, classification: { domain, capability }, rules: [], knowledge: { coverage: 'partial', assessment: 'inferred' } }));
+    claims(r.dir, id);
+  };
   const handover = (from, to) => record('relationships', like('.feature-map/relationships/rel.supplier-approved.triggers.order-submit.json', { id: `rel.${from}.triggers.${to}`.replace(/(outcome|feat)\./g, ''), from, to }));
   area('domain.finance', 'Finance');
   area('domain.reporting', 'Reporting');

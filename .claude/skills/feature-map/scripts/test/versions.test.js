@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { tmp, read, write, edit, fmap, git, repo, F, R, THRESHOLD, FIVE_THOUSAND, syncAndCommit, openSync, classify, released, twoReleaseLines } = require('../testing/harness');
+const { tmp, read, write, edit, claims, fmap, git, repo, F, R, THRESHOLD, FIVE_THOUSAND, syncAndCommit, openSync, classify, released, twoReleaseLines } = require('../testing/harness');
 const { SCHEMA_VERSION } = require('../lib/store');
 
 const TWO_THOUSAND = 'An order of more than 2 000 needs approval.';
@@ -39,6 +39,7 @@ before(() => {
     [F + 'feat.supplier.suspend.json', (d) => void (d.lifecycle.status = 'removed')],
     [F + 'feat.order.submit.json', (d) => {
       write(r.dir, F + 'feat.order.cancel.json', { ...d, id: 'feat.order.cancel', name: 'Cancel Purchase Order', summary: 'A supplier cancels an order it submitted.', entry_points: [{ id: 'entry.order.cancel.api', type: 'api', description: 'Order cancellation from the Supplier Desk' }], workflows: [], rules: [], knowledge: { coverage: 'partial', assessment: 'inferred' } });
+      claims(r.dir, 'feat.order.cancel');
       d.summary = 'A supplier sends an order. Large orders wait for approval.';
     }],
     ['.feature-map/outcomes/outcome.order.rejected.json', (d) => void Object.assign(d, { summary: 'The order is not accepted, and the supplier is told why.', next_step: NEXT_STEP })],
@@ -149,6 +150,7 @@ test('a feature split into one task per choice shows under the corrections, not 
   openSync(r, [[`${F}${SUBMIT}.json`, (d) => {
     task(d, 'feat.order.place', 'Place Purchase Order', 'A supplier places a new order.');
     task(d, 'feat.order.repeat', 'Repeat Purchase Order', 'A supplier orders the lines of an earlier order again.');
+    claims(r.dir, 'feat.order.place', 'feat.order.repeat');
     supersedes('feat.order.place');
     supersedes('feat.order.repeat');
     d.lifecycle.status = 'removed';
