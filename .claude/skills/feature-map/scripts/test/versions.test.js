@@ -38,7 +38,7 @@ before(() => {
   syncAndCommit(r, [
     [F + 'feat.supplier.suspend.json', (d) => void (d.lifecycle.status = 'removed')],
     [F + 'feat.order.submit.json', (d) => {
-      write(r.dir, F + 'feat.order.cancel.json', { ...d, id: 'feat.order.cancel', name: 'Cancel Purchase Order', summary: 'A supplier cancels an order it submitted.', entry_points: [{ id: 'entry.order.cancel.api', type: 'api', description: 'Order cancellation from the Supplier Desk' }], workflows: [], rules: [], knowledge: { coverage: 'partial', assessment: 'discovered' } });
+      write(r.dir, F + 'feat.order.cancel.json', { ...d, id: 'feat.order.cancel', name: 'Cancel Purchase Order', summary: 'A supplier cancels an order it submitted.', entry_points: [{ id: 'entry.order.cancel.api', type: 'api', description: 'Order cancellation from the Supplier Desk' }], workflows: [], rules: [], knowledge: { coverage: 'partial', assessment: 'inferred' } });
       d.summary = 'A supplier sends an order. Large orders wait for approval.';
     }],
     ['.feature-map/outcomes/outcome.order.rejected.json', (d) => void Object.assign(d, { summary: 'The order is not accepted, and the supplier is told why.', next_step: NEXT_STEP })],
@@ -141,7 +141,7 @@ test('a feature split into one task per choice shows under the corrections, not 
   const r = repo();
   r.commit('map');
   const SUBMIT = 'feat.order.submit';
-  const task = (d, id, name, summary) => write(r.dir, `${F}${id}.json`, { ...d, id, name, summary, entry_points: [{ id: `entry.${id.slice(5)}.api`, type: 'api', description: `${name} from the Supplier Desk` }], workflows: [], knowledge: { coverage: 'partial', assessment: 'discovered' } });
+  const task = (d, id, name, summary) => write(r.dir, `${F}${id}.json`, { ...d, id, name, summary, entry_points: [{ id: `entry.${id.slice(5)}.api`, type: 'api', description: `${name} from the Supplier Desk` }], workflows: [], knowledge: { coverage: 'partial', assessment: 'inferred' } });
   const supersedes = (from) => {
     const id = `rel.${from.slice(5).replace('.', '-')}.supersedes.order-submit`;
     write(r.dir, `${REL}${id}.json`, { schema_version: SCHEMA_VERSION, id, kind: 'relationship', type: 'supersedes', from, to: SUBMIT });

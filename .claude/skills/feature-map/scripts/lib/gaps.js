@@ -81,6 +81,13 @@ const unowned = (d) => arr(d.parameters).map((p, i) => ({ ...p, at: `parameters.
 
 const GAP_RULES = [
   {
+    kind: 'feature',
+    gap: 'trace',
+    level: 'warning',
+    missing: (d) => (d.knowledge || {}).assessment === 'discovered',
+    text: () => 'the feature is discovered and nothing more, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.',
+  },
+  {
     kind: 'outcome',
     gap: 'result',
     missing: (d) => !('result' in d),
@@ -204,7 +211,7 @@ const holdsJudgement = (task, g) => task.state !== 'complete' || JUDGED_GAPS.inc
 
 function covers(task, g) {
   if (task.work === 'fill') return task.target === g.record && arr(task.gaps).includes(g.gap) && holdsJudgement(task, g);
-  if (task.state === 'complete') return false;
+  if (task.state === 'complete' || (g.gap === 'trace' && task.work !== 'trace')) return false;
   if (['reinvestigate', 'trace'].includes(task.work)) return (task.records || [task.target]).includes(g.record);
   return false;
 }

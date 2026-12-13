@@ -20,7 +20,7 @@ const mainRoute = require('./lib/main-route');
 const compaction = require('./lib/compact');
 const worksWith = require('./lib/works-with');
 const { Stop } = frontier;
-const { andList, cut } = require('./lib/prose');
+const { andList, cut, plural } = require('./lib/prose');
 
 const LEVEL_PLURALS = { task: 'tasks', area: 'areas' };
 
@@ -129,6 +129,8 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
            [--importance 1-5] [--uncertainty 1-5] [--cost 1-5] [--blocked-by <task>]... [--mandatory]
                                                   A fill task lists the target's gaps, and fmap validate lets them
                                                   pass while it is open, and a listed warning after it is complete
+  task add --untraced                             Queue a trace task for each discovered feature that has none. fmap task
+                                                  done refuses every task while one has none
   task next                                      Resume the interrupted task, or claim the best queued one
   task done <id> [--done <step>]... [--evidence <id or a,b>]... [--no-remaining] [--force]
             [--no-second-reader <why>]
@@ -265,7 +267,7 @@ function parse(argv) {
     }
     const key = argv[i].slice(2);
     // These flags take no value, so "set <id> limitations --add <text>" keeps the text as the value.
-    const value = !['json', 'add', 'remove', 'corrected', 'draft', 'force', 'zip', 'developer', 'dry-run'].includes(key) && i + 1 < argv.length && !argv[i + 1].startsWith('--') ? argv[++i] : true;
+    const value = !['json', 'add', 'remove', 'corrected', 'draft', 'force', 'zip', 'developer', 'dry-run', 'untraced'].includes(key) && i + 1 < argv.length && !argv[i + 1].startsWith('--') ? argv[++i] : true;
     (opt[key] = opt[key] || []).push(value);
   }
   return { pos, opt };
@@ -954,12 +956,14 @@ const commands = {
       if (unknown.length) throw new Stop(`No evidence record has the id${unknown.length > 1 ? 's' : ''} ${unknown.map((e) => `"${e}"`).join(', ')}. Nothing changed. Find the id with "fmap find <words>", then run the command again.`);
       return ids;
     };
-    if (sub === 'add') {
+    if (sub === 'add' && opt.untraced) {
+      say(`Queued ${plural(frontier.queueTraces(map, 'exploration'), 'trace task')}, one for each discovered feature that had none.`);
+    } else if (sub === 'add') {
       const work = need('work');
       const { task, duplicate } = frontier.addTask(map, {
         target: need('target'),
         work,
-        gaps: work === 'fill' ? gaps(map).filter((g) => g.record === one('target')).map((g) => g.gap) : undefined,
+        gaps: work === 'fill' ? gaps(map).filter((g) => g.record === one('target') && g.gap !== 'trace').map((g) => g.gap) : undefined,
         objective: need('objective'),
         origin: one('origin', 'exploration'),
         scope: one('scope'),

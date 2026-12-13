@@ -6,6 +6,7 @@ const release = require('./release');
 const { SCHEMA_VERSION, arr, of, live } = store;
 const frontier = require('./frontier');
 const { gaps, covers } = require('./gaps');
+const { plural } = require('./prose');
 
 const BUILT = ['manual/', '*-manual-*.zip', 'manual-*/'];
 
@@ -59,6 +60,10 @@ const STEPS = [
     store.git(map.dir, 'rm', '-r', '-q', '--cached', '--', 'views');
     fs.rmSync(path.join(map.dir, 'views'), { recursive: true, force: true });
     return 'Removed .feature-map/views/, which fmap no longer builds. "fmap coverage" prints the coverage report.';
+  },
+  (map) => {
+    const n = frontier.queueTraces(map, 'migration');
+    return n ? `Queued a trace task for ${plural(n, 'feature')} that ${n === 1 ? 'is' : 'are'} discovered and nothing more, so ${n === 1 ? 'its manual page is' : 'their manual pages are'} empty.` : null;
   },
   queueFillTasks,
   queueExceptionChecks,

@@ -69,6 +69,17 @@ function addTask(map, t) {
   return { task, duplicate: false };
 }
 
+const untraced = (map) => gaps(map).filter((g) => g.gap === 'trace' && !tasks(map).some((t) => covers(t, g))).map((g) => g.record);
+
+function queueTraces(map, origin) {
+  const ids = untraced(map);
+  for (const id of ids) {
+    const { name, classification = {} } = store.dataOf(map, id);
+    addTask(map, { target: id, work: 'trace', origin, objective: `Trace ${name}: its steps, rules, refusals, and endings`, scope: classification.domain, importance: 3, uncertainty: 3, cost: 3 });
+  }
+  return ids.length;
+}
+
 function writeCheckpoint(map, fields) {
   const all = tasks(map);
   const seq = (latest(map) ? latest(map).seq : 0) + 1;
@@ -207,6 +218,8 @@ function finishTask(map, id, o) {
   const remaining = o.remaining || arr(rec.data.remaining);
   if (remaining.length) throw new Stop(`${id} still lists remaining work. Queue each item with "fmap task add", then pass --no-remaining.`);
   refuseGapsLeft(map, rec.data);
+  const empty = untraced(map);
+  if (empty.length) throw new Stop(`These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? `, and ${empty.length - 10} more` : ''}. Run fmap task add --untraced, then complete the task again.`);
   const unread = refuseUntraced(map, rec.data, { unseconded: o.unseconded });
   const task = {
     ...rec.data,
@@ -260,4 +273,4 @@ function closeTask(map, id, o) {
   return task;
 }
 
-module.exports = { closeIgnored, finishTask, giveVerdict, rank, closeTask, ORDER, PAUSED, IN_PROGRESS, Stop, tasks, checkpoints, latest, score, addTask, startRun, checkpoint, nextTask, setTask };
+module.exports = { queueTraces, closeIgnored, finishTask, giveVerdict, rank, closeTask, ORDER, PAUSED, IN_PROGRESS, Stop, tasks, checkpoints, latest, score, addTask, startRun, checkpoint, nextTask, setTask };

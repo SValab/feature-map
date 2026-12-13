@@ -60,6 +60,10 @@ function refuseUntraced(map, task, { closing = false, unseconded } = {}) {
       `${plural(unexplained.length, 'entry point')} of type api ${unexplained.length === 1 ? 'does' : 'do'} not say what calls ${unexplained.length === 1 ? 'it' : 'them'}: ${unexplained.join(', ')}.`,
       `Search for ${unexplained.length === 1 ? 'its' : 'their'} callers, then run fmap set ${id} entry_points.<entry point id>.called_by "<what calls it, and with which values, or what you searched when nothing does>".`,
     ],
+    !closing && (feature.knowledge || {}).assessment === 'discovered' && [
+      'The feature is still marked discovered.',
+      `Run fmap set ${id} knowledge.assessment <assessment>, with what its evidence supports.`,
+    ],
     unjudged.length && [
       `${plural(unjudged.length, 'record waits', 'records wait')} for a second reader: ${unjudged.join(', ')}.`,
       `Have an agent that did not write them try to break each, as protocols/second-reader.md says. Record what it found with fmap task verdict ${task.id} <record id> <holds|corrected|doubtful> --note "<the case tried, and the code that settles it>". When nobody else can read them, complete the task with --no-second-reader "<why>".`,

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { decisions, calls, procedures } = require('../lib/paths');
 const { SCHEMA_VERSION } = require('../lib/store');
-const { read, write, edit, fmap, git, tmp, copy, repo, E, PLACEHOLDER } = require('../testing/harness');
+const { read, write, edit, fmap, git, tmp, copy, repo, E, F, PLACEHOLDER } = require('../testing/harness');
 
 const source = (...lines) => lines.join('\n');
 
@@ -460,7 +460,7 @@ function tracing(dir) {
   return id;
 }
 const ACTIVE = E + 'ev.shared-rules.supplier-active.json';
-const SUBMITTING = '.feature-map/features/feat.order.submit.json';
+const SUBMITTING = F + 'feat.order.submit.json';
 const accounted = [
   entry(7, { record: 'flow.order.submit', means: 'An inactive supplier is refused.' }),
   entry(8, { record: 'flow.order.submit', means: 'An order with no lines is refused.' }),
@@ -594,4 +594,55 @@ test('a trace task waits for a verdict on its feature and on each rule and workf
   assert.ok(!('no_second_reader' in held()));
   assert.match(run('done', id, '--no-second-reader', 'Subagents are off.')[1], new RegExp(`^${id} is complete`));
   assert.strictEqual(held().no_second_reader, 'Subagents are off.');
+});
+
+const discover = (dir, ...ids) => ids.forEach((id) => edit(dir, `${F}${id}.json`, (f) => void (f.knowledge.assessment = 'discovered')));
+const traces = (dir) => {
+  const folder = path.join(dir, '.feature-map/exploration/tasks');
+  return fs.readdirSync(folder).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8'))).filter((t) => t.work === 'trace')
+    .map((t) => [t.target, t.objective, t.scope, t.origin, t.state]).sort();
+};
+const TRACES = (origin) => [
+  ['feat.supplier.register', 'Trace Register Supplier: its steps, rules, refusals, and endings', 'domain.supplier-management', origin, 'queued'],
+  ['feat.supplier.suspend', 'Trace Suspend Supplier: its steps, rules, refusals, and endings', 'domain.supplier-management', origin, 'queued'],
+];
+
+test('a discovered feature with no open trace task draws a warning and holds every task open, until one command queues its trace', () => {
+  const dir = copy();
+  fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  fmap(dir, 'task', 'add', '--target', 'src/shared', '--work', 'discover', '--objective', 'Read the shared code', '--importance', '5');
+  const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+  discover(dir, 'feat.supplier.register', 'feat.supplier.suspend');
+  fmap(dir, 'task', 'add', '--target', 'feat.supplier.register', '--work', 'reinvestigate', '--objective', 'Read it again');
+  const warned = () => fmap(dir, 'validate').out.split('\n').filter((l) => l.includes(': trace: '));
+  assert.deepStrictEqual(warned(), ['register', 'suspend'].map((f) => `WARNING ${F}feat.supplier.${f}.json: trace: the feature is discovered and nothing more, so its manual page is empty, and no open task traces it. Run fmap task add --untraced, which queues a trace task for each such feature.`));
+  const nothing = fmap(dir, 'task', 'add', '--target', 'feat.supplier.suspend', '--work', 'fill', '--objective', 'Fill it');
+  assert.match(nothing.out, /^Nothing added\. feat\.supplier\.suspend has no gaps/);
+  const done = () => { const r = fmap(dir, 'task', 'done', id, '--done', 'Read it'); return [r.code, r.out.split('\n').filter((l) => !l.startsWith('WARNING')).join('\n')]; };
+  assert.deepStrictEqual(done(), [1, 'These features are discovered and nothing more, and no open task traces them, so nothing plans to fill their manual pages: feat.supplier.register, feat.supplier.suspend. Run fmap task add --untraced, then complete the task again.\n']);
+  const untraced = () => { const r = fmap(dir, 'task', 'add', '--untraced'); return [r.code, r.out]; };
+  assert.deepStrictEqual(untraced(), [0, 'Queued 2 trace tasks, one for each discovered feature that had none.\n']);
+  assert.deepStrictEqual(traces(dir), TRACES('exploration'));
+  assert.deepStrictEqual(untraced(), [0, 'Queued 0 trace tasks, one for each discovered feature that had none.\n']);
+  assert.deepStrictEqual(warned(), []);
+  assert.strictEqual(done()[0], 0);
+});
+
+test('a trace task is not done while its own feature is still marked discovered', () => {
+  const { dir } = repo();
+  const id = tracing(dir);
+  finishTrace(dir);
+  discover(dir, 'feat.order.submit');
+  const r = fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test');
+  assert.deepStrictEqual([r.code, r.out], [1, `${id} traces feat.order.submit, and is not finished.\n\nThe feature is still marked discovered.\nRun fmap set feat.order.submit knowledge.assessment <assessment>, with what its evidence supports.\n`]);
+});
+
+test('migrate queues a trace task, and no fill task, for each discovered feature', () => {
+  const dir = copy();
+  discover(dir, 'feat.supplier.register', 'feat.supplier.suspend');
+  const r = fmap(dir, 'migrate');
+  assert.match(r.out, /^Queued a trace task for 2 features that are discovered and nothing more, so their manual pages are empty\.$/m);
+  assert.doesNotMatch(r.out, /fill tasks/);
+  assert.deepStrictEqual(traces(dir), TRACES('migration'));
+  assert.doesNotMatch(fmap(dir, 'migrate').out, /Queued/);
 });
