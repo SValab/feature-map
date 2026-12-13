@@ -1,6 +1,6 @@
 # Install
 
-The skill is one folder. It holds no reference to the repository it sits in or to an agent host. `fmap` holds no pattern for any language, framework, or web server, so it works the same on every stack. [Stack support](#stack-support) says what `fmap` reads and what it leaves to the agent.
+The skill is one folder. It holds no reference to the repository it sits in or to an agent host. Every command works on every stack, and only the path check, `fmap paths`, depends on the language of the code. [Stack support](#stack-support) says what `fmap` reads and what it leaves to the agent.
 
 ## Requirements
 
@@ -53,7 +53,9 @@ The tests copy the fixture application in `fixture/app/` to a temporary folder, 
 
 ## Stack support
 
-`fmap` works only with file paths, line ranges, `git diff`, and the map's records. It never parses the product's code. Synchronize flags a record when a `git diff` hunk falls inside the lines its evidence cites, and lists every other changed file for the agent to read. The agent decides what each change means, whatever the product's language, framework, or web server. Step 3 of [`protocols/synchronize.md`](../protocols/synchronize.md#step-3-re-investigate) describes how.
+Apart from the path check, `fmap` works only with file paths, line ranges, `git diff`, and the map's records. Synchronize flags a record when a `git diff` hunk falls inside the lines its evidence cites, and lists every other changed file for the agent to read. The agent decides what each change means, whatever the product's language, framework, or web server. Step 3 of [`protocols/synchronize.md`](../protocols/synchronize.md#step-3-re-investigate) describes how.
+
+The path check looks for the words and symbols that mark a decision. In VB and classic ASP, JavaScript, TypeScript, C#, Java, PHP, Python, and SQL, it also finds where each procedure starts and ends, so it reads the whole procedure around a cited line. In any other language it finds only some of the decisions, and only in the cited lines. `fmap paths`, `fmap task done`, and `fmap coverage` then say so.
 
 ## Version 0.1 limits
 

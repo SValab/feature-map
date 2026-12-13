@@ -11,7 +11,7 @@ Feature map is a skill for AI coding agents. The agent reads your product's code
 - **Answers about the product.** Ask the agent what the product does in some case, and the agent searches the map before it reads the code.
 - **A way to keep up with the code.** After the code changes, the skill lists the records whose evidence changed, and the agent checks those records again.
 
-The skill works with any programming language, because the agent reads the code. The skill's script never parses it, and works only with file paths, line numbers, Git changes, and the map's records.
+The skill works with any programming language, because the agent reads the code. The skill's script works with file paths, line numbers, Git changes, and the map's records. One check also reads the code, to list the paths it can take, and says so when it reads a language only in part.
 
 The map covers only what the agent has explored. The manual marks what nobody has yet seen working in the product.
 
