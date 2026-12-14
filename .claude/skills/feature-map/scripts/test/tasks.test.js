@@ -4,8 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const frontier = require('../lib/frontier');
-const { FMAP, read, edit, fmap, copy, F, E, claimedReaffirm, SUSPENDED } = require('../testing/harness');
+const { FMAP, tmp, read, edit, fmap, passes, refuses, validates, copy, F, E, claimedReaffirm, SUSPENDED, OFFERED } = require('../testing/harness');
 
 const literally = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -30,54 +29,63 @@ async function heldOpen(file, ms, fn) {
   return result;
 }
 
-test('an interrupted task resumes, duplicates and a fill task with no gaps are refused, and the budget stops the run', () => {
+test('an exploration task is queued once, and one with an unknown origin or a fill task with no gaps is refused', () => {
   const dir = copy();
-  assert.strictEqual(fmap(dir, 'task', 'next').code, 1, 'no run has started');
-  assert.strictEqual(fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture', '--scope', 'domain.procurement', '--budget', '1').code, 0);
-  const add = ['task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order', '--scope', 'domain.procurement', '--importance', '5'];
-  assert.match(fmap(dir, ...add).out, /Queued task\./);
+  const add = ['task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order'];
+  assert.match(passes(dir, ...add).out, /Queued task\./);
   const again = fmap(dir, ...add);
   assert.strictEqual(again.code, 2, 'a duplicate exits 2 so a chained command stops');
   assert.match(again.out, /Nothing added/);
-  const bad = fmap(dir, 'task', 'add', '--target', 'x', '--work', 'trace', '--objective', 'y', '--origin', 'task.abc');
-  assert.strictEqual(bad.code, 1);
-  assert.match(bad.out, /origin: "task\.abc" is not one of/);
   const queued = fs.readdirSync(path.join(dir, '.feature-map/exploration/tasks'));
+  assert.strictEqual(queued.length, 2, 'the duplicate is not queued');
+  refuses(/origin: "task\.abc" is not one of/, dir, 'task', 'add', '--target', 'x', '--work', 'trace', '--objective', 'y', '--origin', 'task.abc');
   const empty = fmap(dir, 'task', 'add', '--target', 'outcome.order.rejected', '--work', 'fill', '--objective', 'Correct the message');
   assert.deepStrictEqual([empty.code, empty.out.trim()], [1, 'Nothing added. outcome.order.rejected has no gaps, and a fill task works only on the gaps it lists. To correct a record the evidence contradicts, run fmap task add --target outcome.order.rejected --work reinvestigate --objective "<what is wrong>".']);
-  assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.feature-map/exploration/tasks')), queued, 'a fill task with no gaps is not queued');
-  fmap(dir, 'task', 'add', '--target', 'rule.order.approval-threshold', '--work', 'review', '--objective', 'Confirm the threshold with procurement', '--importance', '5', '--cost', '1');
-  assert.match(fmap(dir, 'task', 'list', '--state', 'needs_review').out, /review rule\.order\.approval-threshold/, 'review work waits for a person and is never claimed');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.feature-map/exploration/tasks')), queued, 'a refused task is not queued');
+});
 
-  const first = fmap(dir, 'task', 'next');
-  assert.match(first.out, /Claimed task\./);
+test('an interrupted exploration task resumes where it stopped, and moves one state at a time until its remaining work is cleared', () => {
+  const dir = copy();
+  passes(dir, 'explore', 'start', '--runtime', 'none: test fixture', '--scope', 'domain.procurement', '--budget', '1');
+  passes(dir, 'task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order', '--scope', 'domain.procurement', '--importance', '5');
+  const first = passes(dir, 'task', 'next');
+  assert.match(first.out, /^Claimed task\.[\s\S]*"target": "feat\.order\.approve"/);
   const id = first.out.match(/task\.[a-z0-9-]+/)[0];
-  assert.match(first.out, /feat\.order\.approve/, 'the more important task is claimed first');
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'reconciled').code, 1, 'states cannot be skipped');
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'tracing', '--done', 'Read the order service', '--remaining', 'Find the approval screen').code, 0);
-  assert.strictEqual(fmap(dir, 'checkpoint', '--note', 'stopping mid-task').code, 0);
+  refuses(/cannot move from "scoped" to "reconciled"/, dir, 'task', 'set', id, '--state', 'reconciled');
+  passes(dir, 'task', 'set', id, '--state', 'tracing', '--done', 'Read the order service', '--remaining', 'Find the approval screen');
+  passes(dir, 'checkpoint', '--note', 'stopping mid-task');
 
-  // A later session knows nothing but what is on disk.
   const resumed = fmap(dir, 'task', 'next');
   assert.match(resumed.out, new RegExp(`Resuming ${literally(id)} in state "tracing"`));
-  assert.match(resumed.out, /Read the order service/);
-  const cp = read(dir, '.feature-map/exploration/checkpoints/checkpoint.0002.json');
-  assert.strictEqual(cp.active_task, id);
+  assert.match(resumed.out, /Read the order service/, 'a later session reads the progress from disk');
+  assert.strictEqual(read(dir, '.feature-map/exploration/checkpoints/checkpoint.0002.json').active_task, id);
 
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'blocked').code, 1, 'a pause needs a reason');
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'blocked', '--stop-reason', 'No access to the admin site').code, 0);
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'tracing').code, 0);
-  for (const s of ['verifying', 'reconciled']) assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', s).code, 0);
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'complete').code, 1, 'remaining work must be queued first');
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'complete', '--no-remaining').code, 0);
+  refuses(/Moving a task to blocked needs --stop-reason\./, dir, 'task', 'set', id, '--state', 'blocked');
+  passes(dir, 'task', 'set', id, '--state', 'blocked', '--stop-reason', 'No access to the admin site');
+  for (const s of ['tracing', 'verifying', 'reconciled']) passes(dir, 'task', 'set', id, '--state', s);
+  refuses(/still lists remaining work\. Queue each item/, dir, 'task', 'set', id, '--state', 'complete');
+  passes(dir, 'task', 'set', id, '--state', 'complete', '--no-remaining');
+  validates(dir);
+});
 
+test('task next claims nothing before a run starts, or once the run has spent its budget', () => {
+  const dir = copy();
+  refuses(/No run has started\. Run "fmap explore start" first\./, dir, 'task', 'next');
+  passes(dir, 'explore', 'start', '--runtime', 'none: test fixture', '--budget', '1');
+  const id = passes(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+  passes(dir, 'task', 'done', id, '--done', 'Read the job');
+  passes(dir, 'task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order');
   const stopped = fmap(dir, 'task', 'next');
-  const waiting = fmap(dir, 'task', 'list', '--state', 'queued').out.match(/task\.[a-z0-9-]+/)[0];
-  assert.strictEqual(fmap(dir, 'task', 'close', waiting).code, 1, 'closing needs a note of what was established');
-  assert.strictEqual(fmap(dir, 'task', 'close', waiting, '--done', 'Answered while investigating a question').code, 0);
-  assert.strictEqual(stopped.code, 3);
-  assert.match(stopped.out, /Budget exhausted/);
-  assert.strictEqual(fmap(dir, 'validate').code, 0);
+  assert.deepStrictEqual([stopped.code, stopped.out.trim()], [3, 'Budget exhausted: run 1 has claimed 1 of 1 tasks. Stop the run; "task done" already wrote the checkpoint.']);
+});
+
+test('task close completes a queued exploration task, and needs a note of what was established', () => {
+  const dir = copy();
+  refuses(/Closing a task needs --done "<what was established>"\./, dir, 'task', 'close', 'task.f0f23454');
+  passes(dir, 'task', 'close', 'task.f0f23454', '--done', 'Answered while investigating a question');
+  const { state, completed_steps: done } = read(dir, '.feature-map/exploration/tasks/task.f0f23454.json');
+  assert.deepStrictEqual([state, done], ['complete', ['Answered while investigating a question']]);
+  validates(dir);
 });
 
 test('investigate.md\'s reader report entry queues the reader\'s words as a human reinvestigate task at importance 4, and adds a second reader\'s words to it as a dated note', () => {
@@ -141,38 +149,45 @@ test('Find handovers rules out an undo that passes nothing on and a return to th
   }
 });
 
-test('task list --state in_progress lists claimed tasks, and an unknown state is refused', () => {
+test('task list --state lists only the exploration tasks in that state, in_progress every claimed one, and refuses an unknown state', () => {
   const dir = copy();
   fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture', '--budget', '2');
   fmap(dir, 'task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order');
   const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
-  assert.match(fmap(dir, 'task', 'list', '--state', 'in_progress').out, new RegExp(`${id}  scoped`));
-  fmap(dir, 'task', 'set', id, '--state', 'tracing');
-  assert.match(fmap(dir, 'task', 'list', '--state', 'in_progress').out, new RegExp(`${id}  tracing`));
-  const bad = fmap(dir, 'task', 'list', '--state', 'claimed');
-  assert.strictEqual(bad.code, 1);
-  assert.match(bad.out, /"claimed" is not a task state\. Use one of: in_progress, queued, scoped, tracing, verifying, reconciled, complete, blocked, needs_review\./);
+  const listed = (state) => [...passes(dir, 'task', 'list', '--state', state).out.matchAll(/^(task\.\S+)  (\S+)/gm)].map(([, task, at]) => [task, at]);
+  assert.deepStrictEqual(listed('in_progress'), [[id, 'scoped']]);
+  passes(dir, 'task', 'set', id, '--state', 'tracing');
+  assert.deepStrictEqual(listed('in_progress'), [[id, 'tracing']]);
+  assert.deepStrictEqual(listed('queued').map(([, at]) => at), ['queued']);
+  refuses(/"claimed" is not a task state\. Use one of: in_progress, queued, scoped, tracing, verifying, reconciled, complete, blocked, needs_review\./, dir, 'task', 'list', '--state', 'claimed');
 });
 
-test('a task that waits long enough outranks a newer, more important one', () => {
-  const old = { priority: { importance: 1, uncertainty: 1, cost: 5 }, created_run: 0 };
-  const fresh = { priority: { importance: 5, uncertainty: 5, cost: 1 }, created_run: 20 };
-  assert.ok(frontier.score(fresh, 20) > frontier.score({ ...old, created_run: 20 }, 20));
-  assert.ok(frontier.score(old, 20) > frontier.score(fresh, 20));
+test('task next claims the most important exploration task, unless an older one has waited long enough, and never one that waits for a person', () => {
+  for (const [run, claimed] of [[1, 'feat.order.approve'], [20, 'feat.order.expire-stale']]) {
+    const dir = copy();
+    edit(dir, '.feature-map/exploration/tasks/task.f0f23454.json', (t) => void Object.assign(t, { priority: { importance: 1, uncertainty: 1, cost: 5 }, created_run: 0 }));
+    passes(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+    edit(dir, '.feature-map/exploration/checkpoints/checkpoint.0001.json', (c) => void (c.run = run));
+    passes(dir, 'task', 'add', '--target', 'feat.order.approve', '--work', 'discover', '--objective', 'Find who approves a waiting order', '--importance', '5');
+    passes(dir, 'task', 'add', '--target', 'rule.order.approval-threshold', '--work', 'review', '--objective', 'Confirm the threshold with procurement', '--importance', '5', '--cost', '1');
+    const next = passes(dir, 'task', 'next').stdout;
+    assert.strictEqual(JSON.parse(next.slice(next.indexOf('{'))).target, claimed, `in run ${run}`);
+    assert.match(passes(dir, 'task', 'list', '--state', 'needs_review').out, /review rule\.order\.approval-threshold/);
+  }
 });
 
-test('fmap commands take turns on one map, wait out a scanner that holds a file open, and a new run waits for a claimed task', async () => {
+test('an fmap command that writes waits while another fmap command holds the lock, or while that lock\'s delete is pending', () => {
   const dir = copy();
+  const preload = (file) => ({ NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, '../testing', file))}` });
+  fs.writeFileSync(path.join(dir, '.feature-map/.lock'), String(process.pid));
+  passes(dir, 'explore', 'start', '--runtime', 'none: test fixture', preload('lock-released-on-wait.js'));
+  passes(dir, 'checkpoint', preload('lock-delete-pending.js'));
+});
+
+test('an fmap command takes over a lock left by a process that has gone, and waits out a scanner that holds a file open', async () => {
+  const dir = copy();
+  passes(dir, 'explore', 'start', '--runtime', 'none: test fixture');
   const lock = path.join(dir, '.feature-map/.lock');
-  fs.writeFileSync(lock, String(process.pid));
-  const started = Date.now();
-  const waiting = running(dir, 'explore', 'start', '--runtime', 'none: test fixture');
-  setTimeout(() => fs.rmSync(lock), 600);
-  const waited = await waiting;
-  assert.strictEqual(waited.code, 0, `fmap explore start failed after ${Date.now() - started} ms: ${waited.out}`);
-  assert.ok(Date.now() - started >= 500, 'the command waited for the lock');
-  const pending = fmap(dir, 'checkpoint', { NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, '../testing/lock-delete-pending.js'))}` });
-  assert.strictEqual(pending.code, 0, `fmap checkpoint waits while the last lock's delete is pending: ${pending.out}`);
   fs.writeFileSync(lock, '999999');
   const rule = '.feature-map/rules/rule.supplier.active.json';
   for (const [held, args] of [
@@ -184,16 +199,18 @@ test('fmap commands take turns on one map, wait out a scanner that holds a file 
   }
   assert.ok(!fs.existsSync(lock), 'a lock left by a process that has gone is taken over and released');
   assert.strictEqual(read(dir, rule).statement, 'A supplier must be active.', 'the held record is saved');
-
-  const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
-  const refused = fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
-  assert.strictEqual(refused.code, 1);
-  assert.match(refused.out, /is scoped\. Finish it/);
-  assert.strictEqual(fmap(dir, 'task', 'set', id, '--state', 'queued').code, 0);
-  assert.match(fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture').out, /Ended run 1: 0 tasks claimed\.\nStarted run 2/);
 });
 
-test('fmap set refuses each field of a task that another command changes, and names that command', () => {
+test('a new run waits until the claimed exploration task is finished or released', () => {
+  const dir = copy();
+  passes(dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  const id = passes(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+  refuses(/is scoped\. Finish it/, dir, 'explore', 'start', '--runtime', 'none: test fixture');
+  passes(dir, 'task', 'set', id, '--state', 'queued');
+  assert.match(passes(dir, 'explore', 'start', '--runtime', 'none: test fixture').out, /Ended run 1: 0 tasks claimed\.\nStarted run 2/);
+});
+
+test('fmap set refuses each field of an exploration task that another command changes, and names that command', () => {
   const dir = copy();
   const file = '.feature-map/exploration/tasks/task.f0f23454.json';
   const before = read(dir, file);
@@ -225,7 +242,7 @@ test('task done validates, completes, and checkpoints in one call', () => {
   const ok = fmap(dir, 'task', 'done', id, '--done', 'Traced it');
   assert.strictEqual(ok.code, 0, ok.out);
   assert.match(ok.out, /is complete\. Wrote checkpoint\.0002/);
-  assert.strictEqual(fmap(dir, 'task', 'done', id).code, 1, 'a complete task cannot be finished again');
+  refuses(/is complete\. "task done" finishes a task claimed with "fmap task next"/, dir, 'task', 'done', id);
 });
 
 test('task done, close, and set split a comma list of evidence ids, and refuse an id that names no evidence record before the task changes', () => {
@@ -261,7 +278,7 @@ test('a fill, trace, or re-investigation task cannot complete while a gap it cov
   }
 });
 
-test('fmap set keeps the sources and claims of evidence whose task is complete', () => {
+test('fmap set keeps the sources and claims of evidence whose exploration task is complete', () => {
   const dir = copy();
   edit(dir, '.feature-map/exploration/tasks/task.f0f23454.json', (t) => Object.assign(t, { state: 'complete', evidence: ['ev.order-service.submit'] }));
   const ID = 'ev.order-service.submit';
@@ -354,7 +371,21 @@ test('task done refuses a rule that refuses something and was read only from the
   }
 });
 
-test('a run that can run the product proves each failure and each serious concern on it, and leaves a calculation to the code', () => {
+const claimedRuns = new Map();
+function claimedRun(runtime) {
+  if (!claimedRuns.has(runtime)) {
+    const from = copy();
+    passes(from, 'explore', 'start', '--runtime', runtime);
+    passes(from, 'task', 'add', '--target', 'feat.order.submit', '--work', 'reinvestigate', '--objective', 'Read the feature again', '--importance', '5', '--cost', '1');
+    claimedRuns.set(runtime, { from, id: passes(from, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0] });
+  }
+  const { from, id } = claimedRuns.get(runtime);
+  const dir = tmp();
+  fs.cpSync(from, dir, { recursive: true, preserveTimestamps: true });
+  return { dir, id };
+}
+
+test('task done refuses a failure not seen on a product that can run, and a high or critical concern not seen at all, and leaves a calculation to the code', () => {
   const CALCULATION = 'rules/rule.order.approval-threshold.json';
   const REFUSED = 'outcomes/outcome.order.rejected.json';
   const SERVER = 'Local server on port 3000';
@@ -363,6 +394,9 @@ test('a run that can run the product proves each failure and each serious concer
   const rows = [
     ['a calculation', SERVER, (dir) => calculates(dir), null],
     ['a calculation with a serious concern', SERVER, (dir) => calculates(dir, SUSPENDED), 'rule.order.approval-threshold'],
+    ['a high concern on a rule when the product cannot run', 'none: test fixture', (dir) => calculates(dir, { ...SUSPENDED, severity: 'high' }), 'rule.order.approval-threshold'],
+    ['a medium concern on a rule when the product cannot run', 'none: test fixture', (dir) => calculates(dir, { ...SUSPENDED, severity: 'medium' }), null],
+    ['a high concern on a feature', SERVER, (dir) => edit(dir, F + 'feat.order.submit.json', (f) => void (f.observations = [{ ...OFFERED, severity: 'high' }])), 'feat.order.submit'],
     ['a failure nobody ran', SERVER, (dir) => reworded(dir, REFUSED), 'outcome.order.rejected'],
     ['a failure when the product cannot run', 'none: test fixture', (dir) => reworded(dir, REFUSED), null],
     ['a success nobody ran', SERVER, (dir) => reworded(dir, 'outcomes/outcome.order.submitted.json'), null],
@@ -381,10 +415,7 @@ test('a run that can run the product proves each failure and each serious concer
     }, null],
   ];
   for (const [name, runtime, change, unseen] of rows) {
-    const dir = copy();
-    fmap(dir, 'explore', 'start', '--runtime', runtime);
-    fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'reinvestigate', '--objective', 'Read the feature again', '--importance', '5', '--cost', '1');
-    const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+    const { dir, id } = claimedRun(runtime);
     change(dir);
     const done = fmap(dir, 'task', 'done', id, '--no-remaining');
     const refused = (done.out.match(/^(?:ERROR:? )?(.*) (?:was|were) not observed on the running product/m) || [])[1];

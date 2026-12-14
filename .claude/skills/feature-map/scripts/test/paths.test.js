@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { decisions, calls, procedures } = require('../lib/paths');
 const { SCHEMA_VERSION } = require('../lib/store');
-const { read, write, edit, fmap, git, tmp, copy, repo, E, F, PLACEHOLDER } = require('../testing/harness');
+const { read, write, edit, fmap, git, tmp, copy, repo, E, F, PLACEHOLDER, explorationTasks } = require('../testing/harness');
 
 const source = (...lines) => lines.join('\n');
 
@@ -346,7 +346,11 @@ const SUBMIT = E + 'ev.order-service.submit.json';
 const SERVICE = 'src/orders/order-service.js';
 const OPEN = '.feature-map/exploration/tasks/task.f0f23454.json';
 const entry = (line, rest) => ({ path: SERVICE, line, ...rest });
-const errorsOn = (dir, id) => fmap(dir, 'validate').out.split('\n').filter((l) => l.startsWith('ERROR') && l.includes(`/${id}.json: `)).map((l) => l.slice(l.indexOf('.json: ') + 7));
+function errorsOn(dir, id) {
+  const { out } = fmap(dir, 'validate');
+  assert.match(out, /^\d+ record\(s\): \d+ error\(s\), \d+ warning\(s\)\.$/m, 'validate finished');
+  return out.split('\n').filter((l) => l.startsWith('ERROR') && l.includes(`/${id}.json: `)).map((l) => l.slice(l.indexOf('.json: ') + 7));
+}
 
 test('each entry of paths names a line of a cited file once, and one thing that accounts for it', () => {
   const dir = copy();
@@ -378,13 +382,15 @@ test('each entry of paths names a line of a cited file once, and one thing that 
 });
 
 test('an entry of paths names a line that holds a decision or a call at the evidence commit', () => {
-  const { dir, commit } = repo();
+  const { dir, commit } = savingRepo();
+  cites(dir, 'ev.save.read', [{ path: 'src/save.js', lines: '3' }], { paths: [{ path: 'src/save.js', line: 3, technical: 'a' }, { path: 'src/save.js', line: 4, technical: 'calls check' }] });
   edit(dir, SUBMIT, (e) => void (e.paths = [entry(7, { technical: 'a' }), entry(9, { technical: 'b' })]));
   fs.writeFileSync(path.join(dir, SERVICE), '');
   const head = commit('the code went away');
   const { commit: base } = read(dir, SUBMIT);
   assert.notStrictEqual(base, head);
   assert.deepStrictEqual(errorsOn(dir, 'ev.order-service.submit'), [`paths[1].line: line 9 of ${SERVICE} at ${base.slice(0, 7)} starts no decision and no call that fmap finds. Run "fmap paths ev.order-service.submit" to list the lines that do.`]);
+  assert.deepStrictEqual(errorsOn(dir, 'ev.save.read'), []);
 });
 
 function cites(dir, id, sources, rest = {}) {
@@ -393,7 +399,12 @@ function cites(dir, id, sources, rest = {}) {
     claims: [{ record: 'feat.supplier.suspend', claim: 'It is saved.' }], method: 'Read the source', observed_at: '2026-10-14T09:00:00Z', ...rest,
   });
 }
-const listed = (dir, id) => [...fmap(dir, 'paths', id).out.matchAll(/^ +(\d+) {2}([^:]*): /gm)].map((m) => [Number(m[1]), m[2]]);
+function listed(dir, id) {
+  const { code, out } = fmap(dir, 'paths', id);
+  const lines = [...out.matchAll(/^ +(\d+) {2}([^:]*): /gm)].map((m) => [Number(m[1]), m[2]]);
+  assert.strictEqual(code, lines.some(([, by]) => by === 'NOT ACCOUNTED FOR') ? 2 : 0, out);
+  return lines;
+}
 const open = (...lines) => lines.map((line) => [line, 'NOT ACCOUNTED FOR']);
 
 const SAVE = source(
@@ -436,8 +447,15 @@ test('fmap paths prints the decision and call lines of the cited code by procedu
   const completed = { ...JSON.parse(json.stdout)['ev.order-service.submit'][0].entry, technical: 'Guards an empty list.' };
   const added = fmap(dir, 'set', 'ev.order-service.submit', 'paths+', JSON.stringify(completed), '--json');
   assert.deepStrictEqual([added.out, read(dir, SUBMIT).paths.at(-1)], ['Set paths+ of ev.order-service.submit.\n', entry(8, { technical: 'Guards an empty list.' })]);
+  const all = fmap(dir, 'paths', 'ev.order-service.submit');
+  assert.deepStrictEqual([all.code, all.out.trim().split('\n').pop()], [0, '3 of 3 paths accounted for']);
+  assert.deepStrictEqual(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout), {});
+});
+
+test('an entry accounts for its line only while it names an open exploration task', () => {
+  const { dir } = repo();
   const eighth = (task, state) => {
-    edit(dir, SUBMIT, (e) => void (e.paths = [...entries, entry(8, { task })]));
+    edit(dir, SUBMIT, (e) => void (e.paths = [entry(7, { technical: 'a' }), entry(8, { task }), entry(11, { technical: 'b' })]));
     edit(dir, OPEN, (t) => void (t.state = state));
     return fmap(dir, 'paths', 'feat.order.submit').out.split('\n').find((l) => l.startsWith('  8  ')).split(': ')[0];
   };
@@ -447,12 +465,17 @@ test('fmap paths prints the decision and call lines of the cited code by procedu
     '  8  NOT ACCOUNTED FOR (task.f0f23454 is complete)',
     '  8  task.f0f23454',
   ]);
-  const all = fmap(dir, 'paths', 'ev.order-service.submit');
+  const all = fmap(dir, 'paths', 'feat.order.submit');
   assert.deepStrictEqual([all.code, all.out.trim().split('\n').pop()], [0, '3 of 3 paths accounted for']);
-  assert.deepStrictEqual(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout), {});
-  assert.deepStrictEqual(fmap(dir, 'paths', 'rule.supplier.active').code, 1);
-  fs.rmSync(path.join(dir, '.git'), { recursive: true });
-  assert.match(fmap(dir, 'paths', 'feat.order.submit').out, /^fmap paths reads the cited code from Git, and .* is not a Git repository\.\n$/);
+});
+
+test('fmap paths refuses a record that is no feature and no evidence, and a map outside Git', () => {
+  const dir = copy();
+  const refused = (id) => { const r = fmap(dir, 'paths', id); return [r.code, r.out]; };
+  assert.deepStrictEqual(refused('rule.supplier.active'), [1, 'Usage: fmap paths <feature id or evidence id> [--json]. The evidence is a source_trace that no later evidence supersedes.\n']);
+  const [code, out] = refused('feat.order.submit');
+  assert.strictEqual(code, 1);
+  assert.match(out, /^fmap paths reads the cited code from Git, and .* is not a Git repository\.\n$/);
 });
 
 test('a source brings in the whole of each procedure its lines touch, its lines alone outside one, and the whole file when it names neither', () => {
@@ -532,7 +555,7 @@ test('evidence of another repository is read from a checkout beside the source, 
   assert.deepStrictEqual(run({ commit: PLACEHOLDER }), [0, [`WARNING ev.save.read: its paths were not checked. The checkout of ${url} beside the source repository does not hold commit 1111111.`, '0 of 0 paths accounted for']]);
 });
 
-test('a task that live evidence names for a line is not completed until that entry names something else', () => {
+test('an exploration task that live evidence names for a line is not completed until that entry names something else', () => {
   const { dir } = repo();
   fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
   const add = (target, ...args) => fmap(dir, 'task', 'add', '--target', target, '--work', 'discover', '--objective', `Read ${target}`, ...args).out.match(/task\.[a-z0-9-]+/)[0];
@@ -627,11 +650,16 @@ test('a trace task is not done while a cited decision is unaccounted for, a rule
 test('closing a trace task holds its feature to its paths and conditions, and is refused while the feature keeps an empty page', () => {
   const { dir } = repo();
   edit(dir, SUBMIT, (e) => void delete e.paths);
+  edit(dir, ACTIVE, (e) => void (e.sources.length = 1));
   edit(dir, SUBMITTING, (f) => void delete f.entry_points[1].called_by);
   const id = fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'trace', '--objective', 'Trace it').out.match(/task\.[a-z0-9-]+/)[0];
   const close = () => fmap(dir, 'task', 'close', id, '--done', 'Traced it');
   const refused = close();
-  assert.deepStrictEqual([refused.code, /3 lines of the cited code/.test(refused.out), /entry point/.test(refused.out)], [1, true, false]);
+  assert.strictEqual(refused.code, 1);
+  assert.deepStrictEqual(refused.out.split('\n').filter((l) => /^\d/.test(l)), [
+    '3 lines of the cited code decide something, and nothing accounts for them:',
+    '1 rule cites no line that decides anything, so nothing shows when it applies: rule.supplier.active.',
+  ], 'closing asks for no caller of the api entry point');
   edit(dir, SUBMITTING, (f) => void (f.knowledge.assessment = 'discovered'));
   assert.deepStrictEqual([close().code, close().out], [1, `${id} traces feat.order.submit, whose manual page is still empty. Trace it: claim the task with "fmap task next", and finish it with "fmap task done ${id}". When the product no longer does this, run fmap set feat.order.submit lifecycle.status removed, then close the task again.\n`]);
   edit(dir, SUBMITTING, (f) => void (f.lifecycle.status = 'removed'));
@@ -670,7 +698,7 @@ test('a trace task whose cited code holds no path is refused, done or closed, un
   assert.strictEqual(read(dir, `.feature-map/exploration/tasks/${again}.json`).no_paths, 'It only names the threshold.');
 });
 
-test('a trace task is not done while its records hold too few words for the paths they account for, or other tasks hold most of the paths, and coverage says so', () => {
+test('a trace task is not done while its records hold too few words for the paths they account for, or other exploration tasks hold most of the paths, and coverage says so', () => {
   const { dir, commit } = repo();
   fs.writeFileSync(path.join(dir, 'src/many.js'), source('function many(a) {', ...Array.from({ length: 58 }, (_, i) => `  if (a === ${i}) return ${i};`), '}'));
   commit('a file that decides 58 things');
@@ -773,6 +801,23 @@ test('a trace task holds its work to evidence saved since it was claimed, until 
   assert.match(done(), new RegExp(`^${id} is complete`), 'an older fmap claimed it');
 });
 
+test('fmap task verdict refuses a task that is no trace, a record outside its feature, an unknown verdict, a blank note, and a doubt that no open exploration task will settle', () => {
+  const { dir } = repo();
+  const id = tracing(dir);
+  const rows = [
+    [[id, 'rule.nope', 'holds', 'x'], 'No record has the id "rule.nope".\n'],
+    [[id, 'ev.order-service.submit', 'holds', 'x'], 'ev.order-service.submit is not feat.order.submit, or one of its workflows, rules, or outcomes, so a verdict on it says nothing about this trace.\n'],
+    [['task.f0f23454', 'feat.order.expire-stale', 'holds', 'x'], 'task.f0f23454 does not trace a feature, and only such a task takes verdicts.\n'],
+    [[id, 'rule.supplier.active', 'holds', ' '], '--note says the case tried, and the code that settles it.\n'],
+    [[id, 'rule.supplier.active', 'fine', 'x'], 'A verdict is holds, corrected, or doubtful.\n'],
+    [[id, 'rule.supplier.active', 'doubtful', 'The status may be blank.'], 'A doubtful verdict needs an open task that will settle it. Run fmap task add --target rule.supplier.active --work <review, verify, or reinvestigate> --objective "<the doubt>", then give the verdict again.\n'],
+  ];
+  assert.deepStrictEqual(rows.map(([[task, record, verdict, note]]) => {
+    const r = fmap(dir, 'task', 'verdict', task, record, verdict, '--note', note);
+    return [r.code, r.out];
+  }), rows.map(([, why]) => [1, why]));
+});
+
 test('a trace task waits for a verdict on its feature and on each rule and workflow saved since it was claimed, or for why nobody read them', () => {
   const { dir } = repo();
   const id = tracing(dir);
@@ -782,13 +827,6 @@ test('a trace task waits for a verdict on its feature and on each rule and workf
   const waits = () => ((run('done', id)[1].match(/wait for a second reader: ([^\n]*)\.\n|waits for a second reader: ([^\n]*)\.\n/) || []).slice(1).find(Boolean) || '').split(', ');
   const verdict = (...args) => run('verdict', id, ...args);
   assert.deepStrictEqual(waits(), ['feat.order.submit', 'rule.supplier.active']);
-  assert.deepStrictEqual(verdict('rule.nope', 'holds', '--note', 'x'), [1, 'No record has the id "rule.nope".\n']);
-  assert.deepStrictEqual(verdict('ev.order-service.submit', 'holds', '--note', 'x'), [1, 'ev.order-service.submit is not feat.order.submit, or one of its workflows, rules, or outcomes, so a verdict on it says nothing about this trace.\n']);
-  assert.deepStrictEqual(run('verdict', 'task.f0f23454', 'feat.order.expire-stale', 'holds', '--note', 'x'), [1, 'task.f0f23454 does not trace a feature, and only such a task takes verdicts.\n']);
-  assert.deepStrictEqual(verdict('rule.supplier.active', 'holds', '--note', ' '), [1, '--note says the case tried, and the code that settles it.\n']);
-  assert.deepStrictEqual(verdict('rule.supplier.active', 'fine', '--note', 'x'), [1, 'A verdict is holds, corrected, or doubtful.\n']);
-  const doubt = verdict('rule.supplier.active', 'doubtful', '--note', 'The status may be blank.');
-  assert.deepStrictEqual(doubt, [1, 'A doubtful verdict needs an open task that will settle it. Run fmap task add --target rule.supplier.active --work <review, verify, or reinvestigate> --objective "<the doubt>", then give the verdict again.\n']);
   run('add', '--target', 'feat.order.submit', '--work', 'verify', '--objective', 'Order with a blank status');
   assert.deepStrictEqual(verdict('rule.supplier.active', 'doubtful', '--note', 'The status may be blank.'), [0, `Recorded doubtful on rule.supplier.active in ${id}.\n`]);
   assert.deepStrictEqual(waits(), ['feat.order.submit']);
@@ -834,17 +872,13 @@ test('finishing other work warns of each feature whose evidence it saved and lef
 });
 
 const discover = (dir, ...ids) => ids.forEach((id) => edit(dir, `${F}${id}.json`, (f) => void (f.knowledge.assessment = 'discovered')));
-const traces = (dir) => {
-  const folder = path.join(dir, '.feature-map/exploration/tasks');
-  return fs.readdirSync(folder).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8'))).filter((t) => t.work === 'trace')
-    .map((t) => [t.target, t.objective, t.scope, t.origin, t.state]).sort();
-};
+const traces = (dir) => explorationTasks(dir).filter((t) => t.work === 'trace').map((t) => [t.target, t.objective, t.scope, t.origin, t.state]).sort();
 const TRACES = (origin) => [
   ['feat.supplier.register', 'Trace Register Supplier: its steps, rules, refusals, and endings', 'domain.supplier-management', origin, 'queued'],
   ['feat.supplier.suspend', 'Trace Suspend Supplier: its steps, rules, refusals, and endings', 'domain.supplier-management', origin, 'queued'],
 ];
 
-test('a feature that is discovered, or that nothing describes, draws a warning and holds every task open, until one command queues its trace', () => {
+test('a feature that is discovered, or that nothing describes, draws a warning and holds every exploration task open, until one command queues its trace', () => {
   const dir = copy();
   fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
   fmap(dir, 'task', 'add', '--target', 'src/shared', '--work', 'discover', '--objective', 'Read the shared code', '--importance', '5');
@@ -879,11 +913,19 @@ test('a trace task is not done while its own feature is still marked discovered'
 test('migrate queues a trace task, and no fill task, for each discovered feature', () => {
   const dir = copy();
   discover(dir, 'feat.supplier.register', 'feat.supplier.suspend');
-  const r = fmap(dir, 'migrate');
-  assert.match(r.out, /^Queued a trace task for 2 features whose manual pages are empty\.$/m);
-  assert.doesNotMatch(r.out, /fill tasks/);
+  const queued = () => {
+    const r = fmap(dir, 'migrate');
+    assert.strictEqual(r.code, 0, r.out);
+    return [r.out, explorationTasks(dir).filter((t) => t.origin === 'migration').map((t) => [t.work, t.target]).sort()];
+  };
+  const [first, tasks] = queued();
+  assert.match(first, /^Queued a trace task for 2 features whose manual pages are empty\.$/m);
+  assert.doesNotMatch(first, /fill tasks/);
+  assert.deepStrictEqual(tasks, [['trace', 'feat.supplier.register'], ['trace', 'feat.supplier.suspend'], ['verify', 'rule.order.approval-threshold']]);
   assert.deepStrictEqual(traces(dir), TRACES('migration'));
-  assert.doesNotMatch(fmap(dir, 'migrate').out, /Queued/);
+  const [second, still] = queued();
+  assert.doesNotMatch(second, /Queued/);
+  assert.deepStrictEqual(still, tasks, 'a second migrate queues nothing');
 });
 
 test('reaffirm carries each entry of paths to where its line moved, and leaves out and names an entry whose statement the change touched', () => {
@@ -929,7 +971,7 @@ test('reaffirm carries each entry of paths to where its line moved, and leaves o
   assert.deepStrictEqual(read(dir, `${E}ev.order-service.submit.at-${last}.json`).paths, [{ ...moved, line: 8, task: 'task.gone' }], '--drop takes out the entries of the records it names');
 });
 
-test('lines cited outside any procedure say how many more decisions the file holds there, and the trace is not done until a task targets that file', () => {
+test('lines cited outside any procedure say how many more decisions the file holds there, and the trace is not done until an exploration task targets that file', () => {
   const { dir, commit } = repo();
   fs.writeFileSync(path.join(dir, 'src/page.asp'), source('<%', 'If a Then b', 'If c Then d', 'If e Then f', 'Sub g()', '  If h Then i', 'End Sub', '%>'));
   commit('a page');

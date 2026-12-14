@@ -3,9 +3,18 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const { RUN_FILE } = require('../lib/action');
 const { SCHEMA_VERSION } = require('../lib/store');
 const { spawnSync } = require('child_process');
-const { APP, tmp, read, write, edit, fmap, validates, git, repo, rejects, E, actionRepo, runs, P, folders, ran, mapChanges, RUN, ACCEPT, imports, acceptAndImport, mapApart } = require('../testing/harness');
+const { APP, tmp, read, write, edit, fmap, validates, git, copy, repo, rejects, E, actionRepo, runs, P, folders, ran, mapChanges, RUN, ACCEPT, imports, acceptAndImport, mapApart } = require('../testing/harness');
+
+const ACTION = { schema_version: SCHEMA_VERSION, id: 'act.order.submit', kind: 'action', name: 'Submit a purchase order', feature: 'feat.order.submit', entry: 'entry.order.submit.api', outcome: 'outcome.order.pending-approval' };
+const withAction = (fields) => (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...ACTION, ...fields });
+function acceptsAction(fields) {
+  const dir = copy();
+  withAction(fields)(dir);
+  validates(dir);
+}
 
 test('an action whose cited source changed is listed by sync, and can be classified', () => {
   const { dir, base, commit } = repo();
@@ -48,7 +57,7 @@ test('an action whose cited source changed is listed by sync, and can be classif
   assert.strictEqual(classified.code, 0, classified.out);
 });
 
-test('action run writes each run to its own run folder, and leaves the map as it was', () => {
+test('action run changes no file in the map, and importing its run folders sets the trust of the action and queues the repair of a failed run', () => {
   const { dir, commit } = actionRepo();
   const nav = path.join(dir, '.feature-map/actions/act.order.submit/navigate.js');
   fs.appendFileSync(nav, "\nconst go = module.exports;\nmodule.exports = async (input) => { if (input.reference === 'BROKEN') throw new Error('the order page is gone'); return go(input); };\n");
@@ -109,8 +118,7 @@ test('fmap import copies a run record into the map without its files, and supers
   assert.deepStrictEqual(read(dir, E + `${first.id}.json`), rest, 'the map holds the record without its files or the check\'s hash');
   assert.ok(fs.existsSync(path.join(folders(work)[0], 'trace.txt')), 'the files stay in the run folder');
 
-  // A record written before the first import supersedes nothing; the map now holds a run it replaces.
-  assert.strictEqual(second.supersedes, undefined);
+  assert.strictEqual(second.supersedes, undefined, 'a run from before the first import supersedes nothing');
   assert.strictEqual(fmap(dir, 'import', folders(work)[1]).code, 0);
   assert.strictEqual(read(dir, E + `${second.id}.json`).supersedes, first.id, 'import works out the run it replaces from the map');
   validates(dir);
@@ -138,13 +146,12 @@ test('fmap import of an older run after a newer one leaves the newer run the one
   assert.strictEqual(fmap(dir, ...RUN, '--work', work).code, 0);
   assert.strictEqual(fmap(dir, ...RUN.slice(0, -1), 'unitPrice=10000', '--work', work).code, 1);
   const [older, newer] = ran(work);
-  // An abbreviated, upper-case commit that the repository holds is read as the full commit.
-  edit(folders(work)[0], require('../lib/action').RUN_FILE, (r) => void (r.commit = r.commit.slice(0, 10).toUpperCase()));
+  edit(folders(work)[0], RUN_FILE, (r) => void (r.commit = r.commit.slice(0, 10).toUpperCase()));
   assert.strictEqual(fmap(dir, 'import', folders(work)[1]).code, 0);
   const r = fmap(dir, 'import', folders(work)[0]);
   assert.strictEqual(r.code, 0, r.out);
   const imported = read(dir, E + `${older.id}.json`);
-  assert.strictEqual(imported.commit, older.commit, 'the map holds the full commit');
+  assert.strictEqual(imported.commit, older.commit, 'the map holds the full commit of an abbreviated, upper-case one');
   assert.strictEqual(imported.supersedes, undefined, 'the older run supersedes no newer run');
   assert.strictEqual(read(dir, E + `${newer.id}.json`).supersedes, undefined);
   assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: broken/, 'the newer, failed run still counts');
@@ -162,26 +169,24 @@ test('fmap import of a passing run marks the outcome of its action as assessed a
   assert.strictEqual(fmap(dir, ...RUN.slice(0, -1), 'unitPrice=10000', '--work', work).code, 1);
   const [atOlder, atLater, failed] = folders(work);
 
-  // An outcome with no provenance gets the run's commit as both.
   assert.strictEqual(fmap(dir, 'import', atLater).code, 0);
-  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: later, last_assessed_commit: later });
-  // An older run moves first_observed_commit back, and leaves last_assessed_commit at the newer commit.
+  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: later, last_assessed_commit: later }, 'an outcome with no provenance gets the commit of the run as both');
   assert.strictEqual(fmap(dir, 'import', atOlder).code, 0);
-  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: older, last_assessed_commit: later });
-  // A failed run assesses nothing.
+  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: older, last_assessed_commit: later }, 'an older run moves only the first commit back');
   edit(dir, O, (o) => void (o.provenance = { first_observed_commit: base, last_assessed_commit: base }));
   assert.strictEqual(fmap(dir, 'import', failed).code, 0);
-  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: base, last_assessed_commit: base });
+  assert.deepStrictEqual(read(dir, O).provenance, { first_observed_commit: base, last_assessed_commit: base }, 'a failed run assesses nothing');
 });
 
 test('fmap import refuses a repeat, an unknown action, an unknown commit, an acceptance probe, and a folder with no run', () => {
   const { dir } = actionRepo();
   const work = tmp();
-  for (let n = 0; n < 4; n++) assert.strictEqual(fmap(dir, ...RUN, '--work', work).code, 0);
-  const [once, nowhere, unknown, probe] = folders(work);
-  const F = require('../lib/action').RUN_FILE;
-  edit(nowhere, F, (r) => void (r.test.name = 'act.order.gone'));
-  edit(unknown, F, (r) => void (r.commit = 'f'.repeat(40)));
+  assert.strictEqual(fmap(dir, ...RUN, '--work', work).code, 0);
+  const [once] = folders(work);
+  const [nowhere, unknown, probe] = [tmp(), tmp(), tmp()];
+  for (const folder of [nowhere, unknown, probe]) fs.cpSync(once, folder, { recursive: true });
+  edit(nowhere, RUN_FILE, (r) => void (r.test.name = 'act.order.gone'));
+  edit(unknown, RUN_FILE, (r) => void (r.commit = 'f'.repeat(40)));
   fs.writeFileSync(path.join(probe, 'accept-probe'), '');
   const refusals = [
     [nowhere, /the map has no action with that id/],
@@ -288,7 +293,6 @@ test('a run first deletes the run folders older than the keep period, by the tim
   const work = tmp();
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
   const runRecord = (when) => ({ kind: 'evidence', id: 'ev.order.submit.run.20200101t000000000z', test: { name: 'act.order.submit' }, observed_at: when });
-  // Each folder is named for a time long ago, so only the time in its run record can keep it.
   const plant = (parent, name, record) => {
     fs.mkdirSync(path.join(parent, name), { recursive: true });
     if (record) write(parent, `${name}/run.json`, record);
@@ -358,12 +362,11 @@ test('action run refuses a missing environment, a missing input, and an unknown 
   assert.match(fmap(dir, ...base, '--env', 'x', '--input', 'colour=red', W).out, /takes no input "colour"/);
   assert.match(fmap(dir, 'action', 'run', 'act.order.submit', '--env', 'x', '--input', 'reference=PO-1', '--input', 'quantity=lots', '--input', 'unitPrice=1', W).out, /quantity takes a number/);
   assert.match(fmap(dir, ...base, '--env', 'x', '--input', 'quantity=Infinity', W).out, /quantity takes a number/);
-  assert.match(fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice').out, /--bad-input takes key=value/);
+  assert.match(fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice', W).out, /--bad-input takes key=value/);
   const file = path.join(dir, '.feature-map/actions/act.order.submit.json');
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), navigate: '../../src/orders/order-service.js' }));
   assert.match(fmap(dir, ...base, '--env', 'x', W).out, /is outside \.feature-map\/actions\//);
-  assert.deepStrictEqual(runs(dir), [], 'nothing ran');
-  assert.deepStrictEqual(folders(work), [], 'no run folder was made');
+  assert.deepStrictEqual(folders(work), [], 'no run folder was made, so nothing ran');
 });
 
 test('graph-diff reads the history of a map that sits in a subfolder of its repository', () => {
@@ -384,9 +387,8 @@ test('a map reads its repository through --source, or the manifest source, and b
   const v = fmap(map, 'validate', '--source', dir);
   assert.strictEqual(v.code, 0, v.out);
   const work = tmp();
-  // navigate loads the order service from its working directory, so it passes only when that is the source.
   const r = fmap(map, ...RUN, '--source', dir, '--work', work);
-  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(r.code, 0, `navigate loads the order service from the folder it runs in, which is the source\n${r.out}`);
   assert.strictEqual(ran(work)[0].commit, head, 'the run is at the commit the source has checked out');
   assert.strictEqual(fmap(map, 'import', folders(work)[0], '--source', dir).code, 0);
   edit(map, '.feature-map/manifest.json', (m) => void (m.source = path.relative(map, dir)));
@@ -413,54 +415,46 @@ test('the guard compares old evidence with the checked-out commit of the manifes
   const guard = (commit) => {
     edit(map, E + 'ev.act-order-submit.source.json', (e) => void (e.commit = commit));
     const input = { tool_name: 'Edit', cwd: map, tool_input: { file_path: path.join(map, E, 'ev.act-order-submit.source.json'), old_string: 'a', new_string: 'b' } };
-    return spawnSync(process.execPath, [path.join(__dirname, '..', 'hooks', 'guard.js'), 'pre'], { input: JSON.stringify(input), encoding: 'utf8' }).stdout;
+    return spawnSync(process.execPath, [path.join(__dirname, '..', 'hooks', 'guard.js'), 'pre'], { input: JSON.stringify(input), encoding: 'utf8' });
   };
-  assert.match(guard(base), /was observed at .* and HEAD is /);
-  assert.strictEqual(guard(head), '');
+  const { permissionDecision, permissionDecisionReason } = JSON.parse(guard(base).stdout).hookSpecificOutput;
+  assert.strictEqual(permissionDecision, 'ask');
+  assert.match(permissionDecisionReason, new RegExp(`was observed at ${base.slice(0, 7)}, and HEAD is ${head.slice(0, 7)}\\.`));
+  const { status, stdout, stderr } = guard(head);
+  assert.deepStrictEqual([status, stdout, stderr], [0, '', '']);
 });
 
 test('an action record takes facts, a Trigger, and words for watched values, watched rows, codes, and new rows', () => {
-  const { dir } = actionRepo();
-  edit(dir, '.feature-map/actions/act.order.submit.json', (a) => Object.assign(a, {
+  const words = {
     facts: { 'supplier.active': { 0: 'was suspended', 1: 'was active' }, 'order.total': 'totalled {value}' },
     trigger: { key: 'job:expire-orders', sentence: 'the nightly order expiry runs' },
     watched: { status: 'order status', reference: 'Order' },
     watched_rows: { name: 'reference', about: 'kind', plural: 'orders' },
     codes: { status: { pending_approval: 'waiting for approval' } },
     new_rows: { orders: 'a new order {reference}' },
-  }));
-  const valid = fmap(dir, 'validate');
-  assert.strictEqual(valid.code, 0, valid.out);
-  edit(dir, '.feature-map/actions/act.order.submit.json', (a) => void (a.facts['order.total'] = 'totalled an amount'));
-  assert.match(fmap(dir, 'validate').out, /facts\.order\.total: one sentence for every value must hold \{value\}/);
-  edit(dir, '.feature-map/actions/act.order.submit.json', (a) => void (a.facts['order.total'] = 'totalled {value}', a.trigger = { key: 'job:expire-orders' }));
-  assert.match(fmap(dir, 'validate').out, /trigger[^\n]*sentence/);
-  edit(dir, '.feature-map/actions/act.order.submit.json', (a) => void (a.trigger.sentence = 'the nightly order expiry runs', delete a.watched_rows.plural));
-  assert.match(fmap(dir, 'validate').out, /watched_rows[^\n]*plural/);
+  };
+  acceptsAction(words);
+  for (const [pattern, change] of [
+    [/facts\.order\.total: one sentence for every value must hold \{value\}/, { facts: { 'order.total': 'totalled an amount' } }],
+    [/trigger[^\n]*sentence/, { trigger: { key: 'job:expire-orders' } }],
+    [/watched_rows[^\n]*plural/, { watched_rows: { name: 'reference', about: 'kind' } }],
+  ]) rejects(pattern, withAction({ ...words, ...change }));
 });
 
 test('an action record says how it sets each value a line converts or null-tests, or why it cannot, and which log errors it expects', () => {
-  const { dir } = actionRepo();
-  const file = '.feature-map/actions/act.order.submit.json';
-  edit(dir, file, (a) => Object.assign(a, {
+  const fields = {
     boundary_inputs: { 'req.body.qty': { input: 'qty' }, 'req.session.supplier': { cannot: 'the action signs in as one supplier' } },
     expected_errors: ['ORDER_LIMIT'],
     generated_columns: { app: { orders: ['created_at'] } },
-  }));
-  const valid = fmap(dir, 'validate');
-  assert.strictEqual(valid.code, 0, valid.out);
-  edit(dir, file, (a) => void (a.boundary_inputs['req.body.qty'] = { how: 'qty' }));
-  assert.match(fmap(dir, 'validate').out, /boundary_inputs[^\n]*unknown property/);
-  edit(dir, file, (a) => void (a.boundary_inputs['req.body.qty'] = {}));
-  const empty = fmap(dir, 'validate');
-  assert.notStrictEqual(empty.code, 0);
-  assert.match(empty.out, /boundary_inputs\.req\.body\.qty: give exactly one of input/);
-  edit(dir, file, (a) => void (a.boundary_inputs['req.body.qty'] = { input: 'qty', cannot: 'both' }));
-  assert.match(fmap(dir, 'validate').out, /boundary_inputs\.req\.body\.qty: give exactly one of input/);
-  edit(dir, file, (a) => void (a.boundary_inputs['req.body.qty'] = { input: 'qty' }, a.expected_errors = ['']));
-  assert.match(fmap(dir, 'validate').out, /expected_errors/);
-  edit(dir, file, (a) => void (a.expected_errors = ['ORDER_LIMIT'], a.generated_columns = { app: { orders: [] } }));
-  assert.match(fmap(dir, 'validate').out, /generated_columns[^\n]*at least 1/);
+  };
+  acceptsAction(fields);
+  for (const [pattern, change] of [
+    [/boundary_inputs[^\n]*unknown property/, { boundary_inputs: { 'req.body.qty': { how: 'qty' } } }],
+    [/boundary_inputs\.req\.body\.qty: give exactly one of input/, { boundary_inputs: { 'req.body.qty': {} } }],
+    [/boundary_inputs\.req\.body\.qty: give exactly one of input/, { boundary_inputs: { 'req.body.qty': { input: 'qty', cannot: 'both' } } }],
+    [/expected_errors\[0\]: must not be empty/, { expected_errors: [''] }],
+    [/generated_columns[^\n]*at least 1/, { generated_columns: { app: { orders: [] } } }],
+  ]) rejects(pattern, withAction({ ...fields, ...change }));
 });
 
 test('a run records the trigger key, the roles of role inputs, and the facts, sign-ins, and captions the scripts noted', () => {
@@ -511,23 +505,27 @@ test('an input with a default may be left out, so a caller from before the input
 });
 
 test('an input declaration that is not a type, or whose default does not fit its type, is refused', () => {
-  const action = { schema_version: SCHEMA_VERSION, id: 'act.order.submit', kind: 'action', name: 'Submit a purchase order', feature: 'feat.order.submit', entry: 'entry.order.submit.api', outcome: 'outcome.order.pending-approval' };
-  rejects(/inputs\.quantity: "integer" does not match/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, inputs: { quantity: 'integer' } }));
-  rejects(/inputs\.quantity: the default "lots" is not a number/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, inputs: { quantity: 'number = lots' } }));
-  rejects(/inputs\.rush: the default "yes" is not true or false/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, inputs: { rush: 'boolean = yes' } }));
+  rejects(/inputs\.quantity: "integer" does not match/, withAction({ inputs: { quantity: 'integer' } }));
+  rejects(/inputs\.quantity: the default "lots" is not a number/, withAction({ inputs: { quantity: 'number = lots' } }));
+  rejects(/inputs\.rush: the default "yes" is not true or false/, withAction({ inputs: { rush: 'boolean = yes' } }));
 });
 
-test('fmap find lists an action, and fmap new prints an action skeleton', () => {
+test('fmap find lists an action', () => {
   const { dir } = actionRepo();
   assert.match(fmap(dir, 'find', 'submit', 'purchase').out, /act\.order\.submit/);
-  const skeleton = fmap(dir, 'new', 'action', 'act.order.approve');
+});
+
+test('fmap new prints an action skeleton', () => {
+  const skeleton = fmap(copy(), 'new', 'action', 'act.order.approve');
   assert.strictEqual(skeleton.code, 0, skeleton.out);
-  assert.strictEqual(JSON.parse(skeleton.stdout).kind, 'action');
+  assert.deepStrictEqual(JSON.parse(skeleton.stdout), {
+    schema_version: SCHEMA_VERSION, id: 'act.order.approve', kind: 'action', name: '', summary: '', feature: '', entry: '', outcome: '', inputs: {},
+    navigate: 'act.order.approve/navigate.js', check: 'act.order.approve/check.js', lifecycle: { status: 'active' },
+  });
 });
 
 test('an action that names a missing feature, entry point, or outcome is refused', () => {
-  const action = { schema_version: SCHEMA_VERSION, id: 'act.order.submit', kind: 'action', name: 'Submit a purchase order', feature: 'feat.order.submit', entry: 'entry.order.submit.api', outcome: 'outcome.order.pending-approval' };
-  rejects(/feature: "feat\.nope" does not exist/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, feature: 'feat.nope' }));
-  rejects(/outcome: "outcome\.nope" does not exist/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, outcome: 'outcome.nope' }));
-  rejects(/entry: feat\.order\.submit has no entry point "entry\.nope"/, (dir) => write(dir, '.feature-map/actions/act.order.submit.json', { ...action, entry: 'entry.nope' }));
+  rejects(/feature: "feat\.nope" does not exist/, withAction({ feature: 'feat.nope' }));
+  rejects(/outcome: "outcome\.nope" does not exist/, withAction({ outcome: 'outcome.nope' }));
+  rejects(/entry: feat\.order\.submit has no entry point "entry\.nope"/, withAction({ entry: 'entry.nope' }));
 });

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { tmp, read, write, edit, claims, fmap, git, repo, F, R, THRESHOLD, FIVE_THOUSAND, syncAndCommit, openSync, classify, released, twoReleaseLines } = require('../testing/harness');
+const { tmp, read, write, edit, claims, fmap, git, repo, committedRepo, F, R, THRESHOLD, FIVE_THOUSAND, syncAndCommit, openSync, classify, released, twoReleaseLines } = require('../testing/harness');
 const { SCHEMA_VERSION } = require('../lib/store');
 
 const TWO_THOUSAND = 'An order of more than 2 000 needs approval.';
@@ -26,8 +26,8 @@ const build = (r, out, warnings = []) => {
 
 const built = {};
 before(() => {
-  const r = repo();
-  r.commit('map');
+  process.env.GIT_COMMITTER_DATE = '2026-01-01T10:00:00Z';
+  const r = committedRepo();
   built.beforeFirst = build(r, path.join(tmp(), 'manual'));
 
   process.env.GIT_COMMITTER_DATE = '2026-01-15T10:00:00Z';
@@ -87,7 +87,9 @@ test('the Versions page opens with the changes since the last version, then list
 
 test('the Versions page lists only the releases on the first-parent history of the code repository, not those merged in from another line', () => {
   const r = repo();
+  process.env.GIT_COMMITTER_DATE = '2026-02-01T10:00:00Z';
   twoReleaseLines(r);
+  delete process.env.GIT_COMMITTER_DATE;
 
   const apart = tmp();
   fs.cpSync(path.join(r.dir, '.feature-map'), path.join(apart, '.feature-map'), { recursive: true });
@@ -102,13 +104,12 @@ test('the Versions page lists only the releases on the first-parent history of t
   const shallow = path.join(tmp(), 'shallow');
   git(r.dir, 'clone', '-q', '--depth', '1', pathToFileURL(r.dir).href, shallow);
 
-  const day = git(r.dir, 'show', '-s', '--format=%cs', r.base);
   const unsure = 'WARNING The Versions page lists every release, as the manual cannot tell which are on this release line: the code repository at';
   for (const [name, root, listed, warnings] of [
-    ['a map inside the code repository', r.dir, `1.0 ${day}`, []],
-    ['a map in a repository of its own', apart, `1.0 ${day}`, []],
-    ['a map whose code repository cannot be read', lost, `1.0.1 ${day} 1.0 ${day}`, [`${unsure} ${path.join(lost, 'no-such-repository')} could not be read.`]],
-    ['a map in a shallow clone of its code repository', shallow, `1.0.1 ${day} 1.0 ${day}`, [`${unsure} ${shallow} holds only part of its history. Run "git fetch --unshallow" there to fetch all of it.`]],
+    ['a map inside the code repository', r.dir, '1.0 2026-01-01', []],
+    ['a map in a repository of its own', apart, '1.0 2026-01-01', []],
+    ['a map whose code repository cannot be read', lost, '1.0.1 2026-02-01 1.0 2026-01-01', [`${unsure} ${path.join(lost, 'no-such-repository')} could not be read.`]],
+    ['a map in a shallow clone of its code repository', shallow, '1.0.1 2026-02-01 1.0 2026-01-01', [`${unsure} ${shallow} holds only part of its history. Run "git fetch --unshallow" there to fetch all of it.`]],
   ]) {
     const out = build({ dir: root }, path.join(tmp(), 'manual'), warnings);
     assert.strictEqual(text(column(page('versions/index.html', out))), `Start Versions Changes since 1.0 Not released yet. ${listed}`, name);
@@ -139,8 +140,7 @@ test('the stamp and the "Report a problem" panel name the release a build is at,
 });
 
 test('a feature split into one task per choice shows under the corrections, not as new tasks and a removed one', () => {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   const SUBMIT = 'feat.order.submit';
   const task = (d, id, name, summary) => write(r.dir, `${F}${id}.json`, { ...d, id, name, summary, entry_points: [{ id: `entry.${id.slice(5)}.api`, type: 'api', description: `${name} from the Supplier Desk` }], workflows: [], knowledge: { coverage: 'partial', assessment: 'inferred' } });
   const supersedes = (from) => {

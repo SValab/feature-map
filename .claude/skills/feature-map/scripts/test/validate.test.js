@@ -4,8 +4,9 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { SCHEMA_VERSION } = require('../lib/store');
+const { audit } = require('../lib/schema');
 const { spawnSync } = require('child_process');
-const { PLACEHOLDER, tmp, read, write, edit, fmap, copy, repo, rejects, validates, writeComponent, F, E, SUSPENDED, OFFERED, installed } = require('../testing/harness');
+const { PLACEHOLDER, tmp, read, write, edit, fmap, passes, refuses, copy, repo, rejects, validates, writeComponent, F, E, SUSPENDED, OFFERED, installed } = require('../testing/harness');
 
 test('init creates a valid empty map that keeps the built folders out of Git', () => {
   const dir = tmp();
@@ -14,10 +15,10 @@ test('init creates a valid empty map that keeps the built folders out of Git', (
   assert.strictEqual(fs.readFileSync(path.join(dir, '.feature-map/.gitignore'), 'utf8'), 'manual/\n*-manual-*.zip\nmanual-*/\n');
   assert.deepStrictEqual(read(dir, '.feature-map/drafts/draft.next.json').baseline.reader_text, {}, 'the first draft starts from an empty map');
   assert.strictEqual(fmap(dir, 'validate').code, 0);
-  assert.strictEqual(fmap(dir, 'init', '--name', 'Again').code, 1);
+  refuses(/manifest\.json already exists\./, dir, 'init', '--name', 'Again');
 });
 
-test('a map with no product summary, audience, or strengths warns until fmap summary and fmap about set them, and fmap about prints what it holds', () => {
+test('a map with no product summary, audience, or strengths warns until fmap summary and fmap about set them', () => {
   const dir = tmp();
   fmap(dir, 'init', '--name', 'Demo Product');
   const warned = fmap(dir, 'validate');
@@ -29,6 +30,13 @@ test('a map with no product summary, audience, or strengths warns until fmap sum
   const words = 'Lets suppliers bid on tenders.';
   assert.strictEqual(fmap(dir, 'summary', ...words.split(' ')).code, 0, 'fmap summary joins the words after it, quoted or not');
   assert.strictEqual(read(dir, '.feature-map/manifest.json').product.summary, words);
+  passes(dir, 'about', '--audience', 'Buyers who run tenders', '--strength', 'Bids close on their own');
+  assert.doesNotMatch(passes(dir, 'validate').out, /WARNING/);
+});
+
+test('fmap about prints what it holds, sets the fields its options name, and refuses an option with no text and one it does not set', () => {
+  const dir = tmp();
+  fmap(dir, 'init', '--name', 'Demo Product');
   const about = (...args) => { const r = fmap(dir, 'about', ...args); return [r.code, r.out]; };
   assert.deepStrictEqual(about(), [0, 'audience: not set\nstrengths: not set\nworks_with: not set\n']);
   assert.deepStrictEqual(about('--audience', 'Buyers who run tenders', '--strength', 'Bids close on their own'), [0, 'Set the audience and strengths of Demo Product.\n']);
@@ -36,7 +44,6 @@ test('a map with no product summary, audience, or strengths warns until fmap sum
   assert.deepStrictEqual(about(), [0, 'audience: Buyers who run tenders\nstrengths:\n  - Late bids are refused\n  - Every bid is sealed until closing\nworks_with: not set\n']);
   assert.deepStrictEqual(about('--strength'), [1, '--strength takes a text, in quotes when it has spaces.\n']);
   assert.deepStrictEqual(about('--works-with', 'The national tax register'), [1, 'fmap about does not set what the product works with. Use fmap works-with "<name>" [--summary <text>] [--area <domain id>]...\n']);
-  assert.doesNotMatch(fmap(dir, 'validate').out, /WARNING/);
 });
 
 test('fmap works-with adds, changes, and removes one outside system at a time, and validate warns until each names the business areas that use it', () => {
@@ -87,24 +94,25 @@ test('documentation evidence warns that the map is built from code only, until e
     `WARNING ${E}${id}.json: type: documentation evidence takes its claims from a document, and the map is built from code only. Replace it with evidence of the code, or of what a person with authority over the business said: run fmap new evidence <id> --type source_trace --supersedes ${id}, or the same with --type stakeholder_confirmation.`,
   ]]);
   edit(dir, `${E}ev.policy.order-rules.json`, (e) => void (e.supersedes = id));
-  assert.doesNotMatch(fmap(dir, 'validate').out, /WARNING/);
+  assert.doesNotMatch(passes(dir, 'validate').out, /WARNING/);
 });
 
 test('a shared rule is one record that links the features using it', () => {
   const dir = copy();
   assert.match(fmap(dir, 'show', 'feat.supplier.suspend').out, /feat\.order\.submit .* shares_rule -> this\s+\[rule rule\.supplier\.active\]/);
-  rejects(/duplicates .*rule\.supplier\.active\.json/, (d) =>
+  rejects(/rule\.supplier\.is-active\.json: name: "Supplier must be ACTIVE" duplicates .*rule\.supplier\.active\.json/, (d) =>
     write(d, '.feature-map/rules/rule.supplier.is-active.json', { ...read(d, '.feature-map/rules/rule.supplier.active.json'), id: 'rule.supplier.is-active', name: 'Supplier must be ACTIVE' })
   );
 });
 
 test('workflow branches are checked', () => {
   const flow = '.feature-map/workflows/flow.order.submit.json';
-  rejects(/a decision needs at least two transitions out/, (d) => edit(d, flow, (w) => void w.transitions.pop()));
-  rejects(/no path from an entry step reaches this step/, (d) => edit(d, flow, (w) => void w.transitions.pop()));
-  rejects(/"nowhere" is not a step/, (d) => edit(d, flow, (w) => void (w.transitions[0].to = 'nowhere')));
-  rejects(/every transition out of a decision needs a condition/, (d) => edit(d, flow, (w) => void delete w.transitions[0].condition));
-  rejects(/an outcome step needs the id of its outcome record/, (d) => edit(d, flow, (w) => void delete w.steps[4].outcome));
+  const oneWayOut = (d) => edit(d, flow, (w) => void w.transitions.pop());
+  rejects(/json: steps\.check-total: a decision needs at least two transitions out/, oneWayOut);
+  rejects(/json: steps\.submitted: no path from an entry step reaches this step/, oneWayOut);
+  rejects(/json: transitions\[0\]\.to: "nowhere" is not a step/, (d) => edit(d, flow, (w) => void (w.transitions[0].to = 'nowhere')));
+  rejects(/json: steps\.check-supplier: every transition out of a decision needs a condition/, (d) => edit(d, flow, (w) => void delete w.transitions[0].condition));
+  rejects(/json: steps\.submitted: an outcome step needs the id of its outcome record/, (d) => edit(d, flow, (w) => void delete w.steps[4].outcome));
   const route = (main) => (d) => edit(d, flow, (w) => void (w.diagram = { kind: 'flowchart', layout: 'top_down', main_route: main, fingerprint: 'x' }));
   rejects(/diagram\.main_route\[1\]: no transition leads from "check-supplier" to "total"\. The main route starts at an entry step and follows transitions\. Run fmap diagram flow\.order\.submit --main-route/, route(['check-supplier', 'total']));
   rejects(/diagram\.main_route\[0\]: "total" is not an entry step/, route(['total', 'check-total']));
@@ -163,10 +171,18 @@ test('a timeline needs a step on a set day whose repeats read, and a service blu
   const total = (w) => w.steps.find((s) => s.id === 'total');
   rejects(/flow\.order\.submit\.json: when: a timeline needs the day of each step that happens on a set day\. On each such step, run fmap set flow\.order\.submit steps\.<step>\.when '\{"anchor": "<date it counts from>", "offset_days": <days>\}' --json\./, chosen('timeline', (w) => void delete total(w).when));
   rejects(/flow\.order\.submit\.json: steps\.total\.when: repeat_until_days needs repeat_days, how many days apart the step repeats\. Run fmap set flow\.order\.submit steps\.total\.when\.repeat_days <days> --json\./, chosen('timeline', (w) => void (total(w).when.repeat_until_days = 5)));
-  rejects(/flow\.order\.submit\.json: steps\.total\.when: the step repeats until day -2, which is not after its first day 0\. Run fmap set flow\.order\.submit steps\.total\.when\.repeat_until_days <day> --json, counting days from the anchor as offset_days does\./, chosen('timeline', (w) => void Object.assign(total(w).when, { repeat_days: 1, repeat_until_days: -2 })));
+  for (const until of [-2, 0]) rejects(new RegExp(`flow\\.order\\.submit\\.json: steps\\.total\\.when: the step repeats until day ${until}, which is not after its first day 0\\. Run fmap set flow\\.order\\.submit steps\\.total\\.when\\.repeat_until_days <day> --json, counting days from the anchor as offset_days does\\.`), chosen('timeline', (w) => void Object.assign(total(w).when, { repeat_days: 1, repeat_until_days: until })));
   rejects(/flow\.order\.submit\.json: layer: a service blueprint needs the layer of every step: person, seen, behind, or support\. Run fmap set flow\.order\.submit steps\.<step>\.layer <layer> for each of: total, pending\./, chosen('service_blueprint', (w) => ['total', 'pending'].forEach((id) => delete w.steps.find((s) => s.id === id).layer)));
-  const stages = (n) => Array.from({ length: n }, (_, i) => ({ id: `part-${i + 1}`, name: `Part ${i + 1}`, steps: [['check-supplier', 'check-lines', 'total', 'check-total'][i % 4]] }));
-  rejects(/flow\.order\.submit\.json: diagram\.stages: a service blueprint draws its stages as columns, at most 6, and this one has 7\. Run fmap diagram flow\.order\.submit --stage <id>=<name>:<step>,<step>,\.\.\. once for each of at most 6 stages\./, chosen('service_blueprint', (w) => void (w.diagram.stages = stages(7))));
+  const oneStageEach = (...extra) => chosen('service_blueprint', (w) => {
+    w.steps.push(...extra.map((id) => ({ id, type: 'action', description: `The order passes the ${id} check`, layer: 'behind', actor: 'Order service' })));
+    const line = ['total', ...extra, 'check-total'];
+    w.transitions = [...w.transitions.filter((t) => t.from !== 'total'), ...line.slice(1).map((to, i) => ({ from: line[i], to }))];
+    w.diagram.stages = ['check-supplier', 'check-lines', ...line].map((id) => ({ id, name: id, steps: [id] }));
+  });
+  const six = copy();
+  oneStageEach('tax', 'freight')(six);
+  validates(six);
+  rejects(/flow\.order\.submit\.json: diagram\.stages: a service blueprint draws its stages as columns, at most 6, and this one has 7\. Run fmap diagram flow\.order\.submit --stage <id>=<name>:<step>,<step>,\.\.\. once for each of at most 6 stages\./, oneStageEach('tax', 'freight', 'credit'));
 });
 
 test('a swimlane, process, sequence, or service blueprint choice needs every step to name one of the workflow\'s actors', () => {
@@ -194,7 +210,7 @@ test('a swimlane, process, sequence, or service blueprint choice needs every ste
   assert.strictEqual(v.code, 0, v.out);
 });
 
-test('a choice setting needs its values, its question, and each value its answer, only_when names a setting and a value the workflow lists, a step shows only value and list settings, a value or list setting needs its words for no value, a step never moves the status out of a status its settings rule out, and a setting without read_from draws a warning', () => {
+test('each setting of a workflow is complete, and each step, transition, and trigger uses only the settings and values it lists', () => {
   const flow = '.feature-map/workflows/flow.order.submit.json';
   const approval = () => ({
     id: 'order-approval', name: 'Large orders need approval', set_by: 'organisation', question: 'Must a large order be approved before the supplier gets it?',
@@ -243,16 +259,16 @@ test('a choice setting needs its values, its question, and each value its answer
 });
 
 test('evidence must carry its provenance and back the assessment it supports', () => {
-  rejects(/source_trace evidence needs the exact commit/, (d) => edit(d, E + 'ev.order-service.submit.json', (e) => void delete e.commit));
-  rejects(/"runtime_verified" needs live evidence of type browser_observation/, (d) => edit(d, F + 'feat.supplier.register.json', (f) => void (f.knowledge.assessment = 'runtime_verified')));
-  rejects(/"code_supported" needs live evidence/, (d) => fs.rmSync(path.join(d, E + 'ev.expire-job.source.json')));
-  rejects(/not proof of implemented behaviour/, (d) =>
+  rejects(/ev\.order-service\.submit\.json: commit: source_trace evidence needs the exact commit/, (d) => edit(d, E + 'ev.order-service.submit.json', (e) => void delete e.commit));
+  rejects(/feat\.supplier\.register\.json: knowledge\.assessment: "runtime_verified" needs live evidence of type browser_observation/, (d) => edit(d, F + 'feat.supplier.register.json', (f) => void (f.knowledge.assessment = 'runtime_verified')));
+  rejects(/feat\.order\.expire-stale\.json: knowledge\.assessment: "code_supported" needs live evidence/, (d) => fs.rmSync(path.join(d, E + 'ev.expire-job.source.json')));
+  rejects(/ev\.manager\.said\.json: claims\[0\]\.aspect: .*not proof of implemented behaviour/, (d) =>
     write(d, E + 'ev.manager.said.json', {
       schema_version: SCHEMA_VERSION, id: 'ev.manager.said', kind: 'evidence', type: 'stakeholder_confirmation', method: 'Interview', observed_at: '2026-10-14T10:00:00Z',
       claims: [{ record: 'rule.order.approval-threshold', claim: 'It works that way.' }],
     })
   );
-  rejects(/scoped_complete needs a statement of the scope/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.knowledge.coverage = 'scoped_complete')));
+  rejects(/feat\.order\.submit\.json: knowledge\.scope: scoped_complete needs a statement of the scope/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.knowledge.coverage = 'scoped_complete')));
   rejects(/feat\.order\.submit\.json: review: unknown property/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.review = { state: 'provisional' })));
 });
 
@@ -273,24 +289,24 @@ test('executed_test evidence without its test block is a validation error that n
 });
 
 test('graph integrity errors are caught', () => {
-  rejects(/"rule\.nope" does not exist/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.rules = ['rule.nope'])));
-  rejects(/is a rule; this place takes a domain/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.classification.domain = 'rule.supplier.active')));
-  rejects(/is a domain; this place takes a feature or workflow or outcome/, (d) => edit(d, '.feature-map/relationships/rel.supplier-approve.enables.order-submit.json', (r) => void (r.from = 'domain.procurement')));
-  rejects(/the feature hierarchy loops/, (d) => {
+  rejects(/feat\.order\.submit\.json: rules\[0\]: "rule\.nope" does not exist/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.rules = ['rule.nope'])));
+  rejects(/feat\.order\.submit\.json: classification\.domain: "rule\.supplier\.active" is a rule; this place takes a domain/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.classification.domain = 'rule.supplier.active')));
+  rejects(/rel\.supplier-approve\.enables\.order-submit\.json: from: "domain\.procurement" is a domain; this place takes a feature or workflow or outcome/, (d) => edit(d, '.feature-map/relationships/rel.supplier-approve.enables.order-submit.json', (r) => void (r.from = 'domain.procurement')));
+  rejects(/feat\.order\.submit\.json: parent: the feature hierarchy loops/, (d) => {
     edit(d, F + 'feat.order.submit.json', (f) => void (f.parent = 'feat.supplier.approve'));
     edit(d, F + 'feat.supplier.approve.json', (f) => void (f.parent = 'feat.order.submit'));
   });
-  rejects(/repeats an edge that a record field already states/, (d) =>
+  rejects(/rel\.dup\.json: repeats an edge that a record field already states/, (d) =>
     write(d, '.feature-map/relationships/rel.dup.json', { schema_version: SCHEMA_VERSION, id: 'rel.dup', kind: 'relationship', type: 'produces', from: 'flow.order.submit', to: 'outcome.order.submitted' })
   );
-  rejects(/"governed_by" is not one of/, (d) =>
+  rejects(/rel\.gov\.json: type: "governed_by" is not one of/, (d) =>
     write(d, '.feature-map/relationships/rel.gov.json', { schema_version: SCHEMA_VERSION, id: 'rel.gov', kind: 'relationship', type: 'governed_by', from: 'feat.order.submit', to: 'rule.supplier.active' })
   );
-  rejects(/does not match the file name/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.id = 'feat.order.send')));
-  rejects(/provenance\.evidence: unknown property/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.provenance.evidence = [])));
-  rejects(/is not valid JSON/, (d) => fs.writeFileSync(path.join(d, F + 'feat.order.submit.json'), '<<<<<<< HEAD\n{}'));
-  rejects(/"feat\.order\.submit" is the id of/, (d) => edit(d, F + 'feat.supplier.approve.json', (f) => void (f.aliases = ['feat.order.submit'])));
-  rejects(/a blocked task needs a stop reason/, (d) => {
+  rejects(/feat\.order\.submit\.json: id: "feat\.order\.send" does not match the file name/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.id = 'feat.order.send')));
+  rejects(/feat\.order\.submit\.json: provenance\.evidence: unknown property/, (d) => edit(d, F + 'feat.order.submit.json', (f) => void (f.provenance.evidence = [])));
+  rejects(/feat\.order\.submit\.json: is not valid JSON/, (d) => fs.writeFileSync(path.join(d, F + 'feat.order.submit.json'), '<<<<<<< HEAD\n{}'));
+  rejects(/feat\.supplier\.approve\.json: aliases: "feat\.order\.submit" is the id of/, (d) => edit(d, F + 'feat.supplier.approve.json', (f) => void (f.aliases = ['feat.order.submit'])));
+  rejects(/json: stop_reason: a blocked task needs a stop reason/, (d) => {
     const file = '.feature-map/exploration/tasks/' + fs.readdirSync(path.join(d, '.feature-map/exploration/tasks'))[0];
     edit(d, file, (t) => void (t.state = 'blocked'));
   });
@@ -349,8 +365,7 @@ test('a business question finds the records that answer it', () => {
   const narrow = fmap(dir, 'find', 'order', 'threshold').out;
   assert.match(narrow, /rule\.order\.approval-threshold/);
   assert.doesNotMatch(narrow, /feat\.order\.expire-stale/, 'a record holding only one of the words is left out');
-  // A rule that restates behaviour only in its exceptions shows the sentence, so it stands out among the hits.
-  assert.match(fmap(dir, 'find', 'exactly').out, /rule\.order\.approval-threshold.*\n\s+exceptions: "An order of exactly the threshold amount is submitted without approval\."/);
+  assert.match(fmap(dir, 'find', 'exactly').out, /rule\.order\.approval-threshold.*\n\s+exceptions: "An order of exactly the threshold amount is submitted without approval\."/, 'a hit shows the sentence that holds the word');
   assert.match(fmap(dir, 'show', 'rule.order.approval-threshold').out, /ev\.policy\.order-rules \[stakeholder_confirmation, intended\]/);
 });
 
@@ -360,15 +375,13 @@ test('a source added by hand shows where its range starts and ends', () => {
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.appendFileSync(service, '// end of file\n');
   commit('touch the service');
-  const r = fmap(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:4-14');
+  const r = passes(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:4-14');
   assert.match(r.out, /NOTE lines 4-14 of src\/orders\/order-service\.js start with "const APPROVAL_THRESHOLD = 10000;" and end with "[^"]*"\. When the claim rests on a whole procedure, the range runs from its first line to its last\. To correct it, run fmap set ev\.shared-rules\.supplier-active\.at-\w+ sources\.2\.lines "<lines>"\./);
-  // A range that starts on its symbol already starts where it means to.
   fs.rmSync(path.join(dir, E, fs.readdirSync(path.join(dir, E)).find((f) => f.startsWith('ev.shared-rules.supplier-active.at-'))));
-  const whole = fmap(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:6-14');
-  assert.doesNotMatch(whole.out, /NOTE lines 6-14/);
-  // Every source is listed, including one without lines.
+  const whole = passes(dir, 'reaffirm', 'ev.shared-rules.supplier-active', '--add-source', 'src/orders/order-service.js:submitOrder:6-14');
+  assert.doesNotMatch(whole.out, /NOTE lines 6-14/, 'a range that starts on its symbol draws no note');
   const w = fmap(dir, 'reaffirm', 'ev.admin-routes.exposure');
-  assert.match(w.out, /which supersedes ev\.admin-routes\.exposure: src\/admin\/routes\.js\./);
+  assert.match(w.out, /which supersedes ev\.admin-routes\.exposure: src\/admin\/routes\.js\./, 'a source with no lines is listed too');
 });
 
 test('a removed record needs no live evidence for its assessment', () => {
@@ -376,7 +389,7 @@ test('a removed record needs no live evidence for its assessment', () => {
   edit(dir, `${E}ev.expire-job.source.json`, (e) => void (e.claims = e.claims.filter((c) => c.record !== 'rule.order.stale-expiry')));
   assert.match(fmap(dir, 'validate').out, /rule\.order\.stale-expiry\.json: knowledge\.assessment: "code_supported" needs live evidence/);
   edit(dir, '.feature-map/rules/rule.order.stale-expiry.json', (r) => void (r.lifecycle = { status: 'removed' }));
-  assert.doesNotMatch(fmap(dir, 'validate').out, /ERROR/);
+  validates(dir);
 });
 
 test('a source of one line added by hand draws no note on where its range starts and ends', () => {
@@ -390,10 +403,15 @@ test('a source of one line added by hand draws no note on where its range starts
 });
 
 test('each command prints its own usage with --help', () => {
-  const r = fmap(tmp(), 'task', 'add', '--help');
-  assert.strictEqual(r.code, 0, r.out);
-  assert.match(r.out, /^Usage: node fmap\.js task add --target <t> --work <w>/);
-  assert.doesNotMatch(r.out, /task next/);
+  for (const [command, usage] of [
+    [['task', 'add'], /^Usage: node fmap\.js task add --target <t> --work <w>/],
+    [['find'], /^Usage: node fmap\.js find <words\.\.\.>/],
+    [['set'], /^Usage: node fmap\.js set <id> <field> <value>/],
+  ]) {
+    const r = passes(tmp(), ...command, '--help');
+    assert.match(r.out, usage);
+    assert.doesNotMatch(r.out, /task next/);
+  }
 });
 
 test('status names the validation problems it counts', () => {
@@ -406,18 +424,17 @@ test('weak locations, placeholder values, and unanchored runs are reported', () 
   const dir = repo().dir;
   edit(dir, E + 'ev.order-service.submit.json', (e) => void (e.sources[1].symbol = 'order'));
   assert.match(fmap(dir, 'validate').out, /WARNING .*"order" appears on \d+ lines of src\/orders\/order-service\.js/);
-  // A test or a document names its subject on many lines by nature, so its evidence is not warned.
   edit(dir, E + 'ev.order-tests.submit.json', (e) => void (e.sources = [{ path: 'src/orders/order-service.js', symbol: 'order' }]));
-  assert.doesNotMatch(fmap(dir, 'validate').out, /ev\.order-tests\.submit\.json: sources\[0\]\.symbol/);
-  rejects(/"unknown" is not a value/, (d) => edit(d, '.feature-map/rules/rule.order.approval-threshold.json', (r) => void (r.parameters[0].value = 'unknown')));
+  assert.doesNotMatch(fmap(dir, 'validate').out, /ev\.order-tests\.submit\.json: sources\[0\]\.symbol/, 'a test names its subject on many lines by nature');
+  rejects(/rule\.order\.approval-threshold\.json: parameters\[0\]\.value: "unknown" is not a value/, (d) => edit(d, '.feature-map/rules/rule.order.approval-threshold.json', (r) => void (r.parameters[0].value = 'unknown')));
   const run = { schema_version: SCHEMA_VERSION, id: 'ev.order.run', kind: 'evidence', type: 'runtime_execution', method: 'Called submitOrder from a script', observed: 'Status pending_approval', observed_at: '2026-10-14T10:00:00Z', runtime: { environment: 'Local Node, no database' }, claims: [{ record: 'rule.order.approval-threshold', claim: 'An order of 20 000 waits for approval.' }] };
   const loose = copy();
   write(loose, `${E}ev.order.run.json`, run);
   assert.match(fmap(loose, 'validate').out, /WARNING .*ev\.order\.run\.json: sources: cite the product code/);
-  rejects(/sources need the commit/, (d) => write(d, `${E}ev.order.run.json`, { ...run, sources: [{ path: 'src/orders/order-service.js' }] }));
+  rejects(/ev\.order\.run\.json: commit: sources need the commit/, (d) => write(d, `${E}ev.order.run.json`, { ...run, sources: [{ path: 'src/orders/order-service.js' }] }));
 });
 
-test('a symbol on many lines is not warned when a declaration list names it', { timeout: 60000 }, () => {
+test('a symbol on many lines is not warned when a declaration list names it', () => {
   const cases = [
     ['dim objBanner, rstState, blOrdersOpen', false],
     ['var a = 1, blOrdersOpen', false],
@@ -454,11 +471,13 @@ test('find lists every record that answers, unless --limit caps the list', () =>
   assert.match(some, /Showing 5 of 25/);
 });
 
-test('find matches word forms, and a schema keyword the checker ignores is refused', () => {
+test('find matches word forms', () => {
   const dir = copy();
   assert.match(fmap(dir, 'find', 'approving').out, /rule\.order\.approval-threshold/);
-  const schema = require('../lib/schema');
-  assert.throws(() => schema.audit({ type: 'string', format: 'email' }, 'x.schema.json', '#'), /does not check the keyword "format"/);
+});
+
+test('a schema keyword the checker ignores is refused', () => {
+  assert.throws(() => audit({ type: 'string', format: 'email' }, 'x.schema.json', '#'), /does not check the keyword "format"/);
 });
 
 test('an assumption in evidence appears among the limitations of the record it backs', () => {
@@ -467,11 +486,10 @@ test('an assumption in evidence appears among the limitations of the record it b
   edit(dir, E + 'ev.order-service.submit.json', (e) => void (e.claims[0].assumption = guess));
   assert.strictEqual(fmap(dir, 'validate').code, 0, 'the record need not copy the assumption');
   assert.match(fmap(dir, 'coverage').stdout, new RegExp(`Submit .*: ${guess}`));
-  // A record that already copied the assumption lists it once.
   edit(dir, F + 'feat.order.submit.json', (f) => void Object.assign(f, { knowledge: { ...f.knowledge, limitations: [guess] }, not_seen_working: [] }));
   const once = fmap(dir, 'coverage');
   assert.strictEqual(once.code, 0, once.out);
-  assert.strictEqual(once.stdout.split(guess).length, 2);
+  assert.strictEqual(once.stdout.split(guess).length, 2, 'a record that already copied the assumption lists it once');
 });
 
 test('fmap new prints a skeleton, or writes one whose empty fields fail until filled', () => {
@@ -483,7 +501,7 @@ test('fmap new prints a skeleton, or writes one whose empty fields fail until fi
   const wrote = fmap(dir, 'new', 'feature', 'feat.order.cancel', '--name', 'Cancel Order', '--write');
   assert.strictEqual(wrote.code, 0, wrote.out);
   assert.match(wrote.out, / entry_points\[0\]\.type takes one of: ui, api, job, schedule, message, event, integration, file_import, cli, other\./, 'the skeleton names the values an empty field takes');
-  assert.strictEqual(fmap(dir, 'new', 'feature', 'rule.wrong').code, 1);
+  refuses(/A feature id starts with "feat\."/, dir, 'new', 'feature', 'rule.wrong');
   const feature = read(dir, F + 'feat.order.cancel.json');
   assert.ok(!('review' in feature), JSON.stringify(feature));
   assert.strictEqual(feature.knowledge.assessment, 'discovered');
@@ -568,85 +586,106 @@ test('fmap new domain writes a skeleton with no parent, which only a sub-domain 
   assert.doesNotMatch(fmap(dir, 'validate').out, /domain\.billing\.json: parent/);
 });
 
+const SUPPLIER_ACTIVE = '.feature-map/rules/rule.supplier.active.json';
+const SUBMIT_FLOW = '.feature-map/workflows/flow.order.submit.json';
+
 test('fmap set changes one field and reports the errors it leaves', () => {
   const dir = copy();
-  const RULE = '.feature-map/rules/rule.supplier.active.json';
-  assert.strictEqual(fmap(dir, 'set', 'rule.supplier.active', 'statement', 'A supplier must be active and not on hold.').code, 0);
-  assert.strictEqual(read(dir, RULE).statement, 'A supplier must be active and not on hold.');
-  assert.strictEqual(fmap(dir, 'set', 'rule.supplier.active', 'knowledge.limitations', '--add', 'Holds were not read.').code, 0);
-  assert.strictEqual(read(dir, RULE).knowledge.limitations.at(-1), 'Holds were not read.');
+  passes(dir, 'set', 'rule.supplier.active', 'statement', 'A supplier must be active and not on hold.');
+  assert.strictEqual(read(dir, SUPPLIER_ACTIVE).statement, 'A supplier must be active and not on hold.');
+  passes(dir, 'set', 'rule.supplier.active', 'knowledge.limitations', '--add', 'Holds were not read.');
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE).knowledge.limitations, ['Holds were not read.']);
   const bad = fmap(dir, 'set', 'rule.supplier.active', 'enforcement', 'sometimes');
   assert.strictEqual(bad.code, 0, 'the change is written; validation refuses it later');
   assert.match(bad.out, /ERROR .*rule\.supplier\.active\.json: enforcement/);
-  assert.match(fmap(dir, 'set', 'rule.supplier.active', 'id', 'rule.x').out, /names the record/);
-  // A workflow step goes in after another step, and a transition comes out by its whole value.
-  const FLOW = '.feature-map/workflows/flow.order.submit.json';
+});
+
+test('fmap set refuses to change the id of a record, and writes nothing', () => {
+  const dir = copy();
+  const before = read(dir, SUPPLIER_ACTIVE);
+  refuses(/id names the record\. Write a new record instead\./, dir, 'set', 'rule.supplier.active', 'id', 'rule.x');
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE), before);
+  assert.strictEqual(fs.existsSync(path.join(dir, '.feature-map/rules/rule.x.json')), false);
+});
+
+test('fmap set adds a list item after the one --after names, and takes out the one --remove names', () => {
+  const dir = copy();
   const step = JSON.stringify({ id: 'check-hold', type: 'decision', description: 'Is the supplier on hold?' });
-  // The new step has no transitions yet, so validation reports it until they are added.
-  assert.match(fmap(dir, 'set', 'flow.order.submit', 'steps', step, '--json', '--add', '--after', 'check-supplier').out, /ERROR .*flow\.order\.submit\.json/);
-  assert.strictEqual(read(dir, FLOW).steps[1].id, 'check-hold');
-  const t = JSON.stringify(read(dir, FLOW).transitions[0]);
+  assert.match(passes(dir, 'set', 'flow.order.submit', 'steps', step, '--json', '--add', '--after', 'check-supplier').out, /ERROR .*flow\.order\.submit\.json/, 'a step with no transitions yet is an error to fix, and is written');
+  assert.strictEqual(read(dir, SUBMIT_FLOW).steps[1].id, 'check-hold');
+  const t = JSON.stringify(read(dir, SUBMIT_FLOW).transitions[0]);
   const hop = { from: 'check-supplier', to: 'check-hold', condition: 'Yes' };
-  fmap(dir, 'set', 'flow.order.submit', 'transitions', JSON.stringify(hop), '--json', '--add', '--after', t);
-  assert.deepStrictEqual(read(dir, FLOW).transitions[1], hop, '--after names a transition by its whole value');
-  fmap(dir, 'set', 'flow.order.submit', 'transitions', t, '--json', '--remove');
-  assert.ok(!read(dir, FLOW).transitions.some((x) => JSON.stringify(x) === t));
-  fmap(dir, 'set', 'flow.order.submit', 'steps', 'check-hold', '--remove');
-  assert.ok(!read(dir, FLOW).steps.some((s) => s.id === 'check-hold'));
-  assert.match(fmap(dir, 'set', 'flow.order.submit', 'steps', 'nope', '--remove').out, /No item of steps is "nope"/);
-  // A transition can be named by its two ends.
-  const ends = `${hop.from}->${hop.to}`;
-  assert.strictEqual(fmap(dir, 'set', 'flow.order.submit', 'transitions', ends, '--remove').code, 0);
-  assert.ok(!read(dir, FLOW).transitions.some((x) => x.from === hop.from && x.to === hop.to));
-  // A field of a list item is reached through the item's id or ends, the same as with --remove.
-  assert.strictEqual(fmap(dir, 'set', 'flow.order.submit', 'transitions.check-lines->refused-empty.condition', 'No lines').code, 0);
-  assert.strictEqual(read(dir, FLOW).transitions.find((x) => x.from === 'check-lines' && x.to === 'refused-empty').condition, 'No lines');
-  assert.strictEqual(fmap(dir, 'set', 'flow.order.submit', 'steps.check-supplier.description', 'Is the supplier active?').code, 0);
-  assert.strictEqual(read(dir, FLOW).steps.find((s) => s.id === 'check-supplier').description, 'Is the supplier active?');
-  assert.match(fmap(dir, 'set', 'flow.order.submit', 'steps.nope.description', 'x').out, /No item of steps is "nope"/);
-  // --json @<file> reads the value from a file, so quote marks need no shell quoting.
+  passes(dir, 'set', 'flow.order.submit', 'transitions', JSON.stringify(hop), '--json', '--add', '--after', t);
+  assert.deepStrictEqual(read(dir, SUBMIT_FLOW).transitions[1], hop, '--after names a transition by its whole value');
+  passes(dir, 'set', 'flow.order.submit', 'transitions', t, '--json', '--remove');
+  assert.ok(!read(dir, SUBMIT_FLOW).transitions.some((x) => JSON.stringify(x) === t));
+  passes(dir, 'set', 'flow.order.submit', 'steps', 'check-hold', '--remove');
+  assert.ok(!read(dir, SUBMIT_FLOW).steps.some((s) => s.id === 'check-hold'));
+  refuses(/No item of steps is "nope"/, dir, 'set', 'flow.order.submit', 'steps', 'nope', '--remove');
+  passes(dir, 'set', 'flow.order.submit', 'transitions', 'check-supplier->check-hold', '--remove');
+  assert.ok(!read(dir, SUBMIT_FLOW).transitions.some((x) => x.from === hop.from && x.to === hop.to), '--remove names a transition by its two ends');
+});
+
+test('fmap set reaches a field of a list item through the item\'s id or its two ends', () => {
+  const dir = copy();
+  passes(dir, 'set', 'flow.order.submit', 'transitions.check-lines->refused-empty.condition', 'No lines');
+  assert.strictEqual(read(dir, SUBMIT_FLOW).transitions.find((x) => x.from === 'check-lines' && x.to === 'refused-empty').condition, 'No lines');
+  passes(dir, 'set', 'flow.order.submit', 'steps.check-supplier.description', 'Is the supplier still active?');
+  assert.strictEqual(read(dir, SUBMIT_FLOW).steps.find((s) => s.id === 'check-supplier').description, 'Is the supplier still active?');
+  refuses(/No item of steps is "nope"/, dir, 'set', 'flow.order.submit', 'steps.nope.description', 'x');
+});
+
+test('fmap set reads a JSON value from the file that --json @<file> names', () => {
+  const dir = copy();
   const value = path.join(dir, 'value.json');
   fs.writeFileSync(value, JSON.stringify(["The supplier's hold is not read."]));
-  assert.strictEqual(fmap(dir, 'set', 'rule.supplier.active', 'knowledge.limitations', '--json', `@${value}`).code, 0);
-  assert.deepStrictEqual(read(dir, RULE).knowledge.limitations, ["The supplier's hold is not read."]);
-  // A value that split into several arguments is named as the cause.
-  assert.match(fmap(dir, 'set', 'rule.supplier.active', 'statement', 'A', 'supplier').out, /got 4 argument\(s\): .*split into several/);
-  // One command sets several fields, and validates once.
-  const both = fmap(dir, 'set', 'rule.supplier.active', 'statement', 'Active and not on hold.', 'enforcement', 'server');
-  assert.strictEqual(both.code, 0, both.out);
+  passes(dir, 'set', 'rule.supplier.active', 'knowledge.limitations', '--json', `@${value}`);
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE).knowledge.limitations, ["The supplier's hold is not read."]);
+});
+
+test('fmap set names a value that split into several arguments as the cause, and writes nothing', () => {
+  const dir = copy();
+  const before = read(dir, SUPPLIER_ACTIVE);
+  refuses(/got 4 argument\(s\): .*split into several/, dir, 'set', 'rule.supplier.active', 'statement', 'A', 'supplier');
+  refuses(/supplier is not a field of this kind of record/, dir, 'set', 'rule.supplier.active', 'statement', 'A', 'supplier', 'is');
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE), before);
+});
+
+test('fmap set changes several fields in one command, and takes a field the record lacks but its kind has', () => {
+  const dir = copy();
+  const both = passes(dir, 'set', 'rule.supplier.active', 'statement', 'Active and not on hold.', 'enforcement', 'display');
   assert.match(both.out, /Set statement, enforcement of rule\.supplier\.active\./);
-  assert.deepStrictEqual([read(dir, RULE).statement, read(dir, RULE).enforcement], ['Active and not on hold.', 'server']);
-  // With several pairs, an unknown field is refused, because it is most likely a value that split, and nothing is written.
-  const split = fmap(dir, 'set', 'rule.supplier.active', 'statement', 'A', 'supplier', 'is');
-  assert.strictEqual(split.code, 1);
-  assert.match(split.out, /supplier is not a field of this kind of record/);
-  assert.strictEqual(read(dir, RULE).statement, 'Active and not on hold.');
-  // A field the record lacks but its kind takes, such as intended, can be set among other fields.
-  edit(dir, RULE, (r) => void delete r.intended);
-  const fresh = fmap(dir, 'set', 'rule.supplier.active', 'intended.status', 'stated', 'intended.statement', 'Only active suppliers order.');
-  assert.strictEqual(fresh.code, 0, fresh.out);
-  assert.deepStrictEqual(read(dir, RULE).intended, { status: 'stated', statement: 'Only active suppliers order.' });
-  assert.match(fmap(dir, 'set', 'rule.supplier.active', 'statement', 'x', 'enforcement', 'server', '--add').out, /change one field\. Among other fields, end a list field with \+ to add an item, or with - to take out/);
-  // "field+" appends among other pairs, and makes the list when the record has none.
-  edit(dir, RULE, (r) => void delete r.exceptions);
-  const mixed = fmap(dir, 'set', 'rule.supplier.active', 'statement', 'Active.', 'knowledge.limitations+', 'Holds were not read.', 'exceptions+', 'A supplier on hold.');
-  assert.strictEqual(mixed.code, 0, mixed.out);
-  assert.strictEqual(read(dir, RULE).statement, 'Active.');
-  assert.strictEqual(read(dir, RULE).knowledge.limitations.at(-1), 'Holds were not read.');
-  assert.deepStrictEqual(read(dir, RULE).exceptions, ['A supplier on hold.']);
-  // "field-" takes out the item that the start of its text names, so "-" and "+" replace an item in one command.
-  const swap = fmap(dir, 'set', 'rule.supplier.active', 'exceptions-', 'A supplier on', 'exceptions+', 'A supplier under review.');
-  assert.strictEqual(swap.code, 0, swap.out);
-  assert.deepStrictEqual(read(dir, RULE).exceptions, ['A supplier under review.']);
-  fmap(dir, 'set', 'rule.supplier.active', 'exceptions+', 'A supplier under appeal.');
-  assert.match(fmap(dir, 'set', 'rule.supplier.active', 'exceptions-', 'A supplier under').out, /2 items of exceptions start with "A supplier under"\. Give more of the text\./);
-  // "now" stamps the current time on evidence written by hand.
-  const before = Date.now();
-  assert.strictEqual(fmap(dir, 'set', 'ev.shared-rules.supplier-active', 'observed_at', 'now').code, 0);
-  assert.ok(Date.parse(read(dir, E + 'ev.shared-rules.supplier-active.json').observed_at) >= before - 1000);
-  // So does "now" given as JSON, among other JSON values.
-  assert.strictEqual(fmap(dir, 'set', 'ev.order-service.submit', 'observed_at', '"now"', 'method', '"Re-read."', '--json').code, 0);
-  assert.ok(Date.parse(read(dir, E + 'ev.order-service.submit.json').observed_at) >= before - 1000);
+  assert.deepStrictEqual([read(dir, SUPPLIER_ACTIVE).statement, read(dir, SUPPLIER_ACTIVE).enforcement], ['Active and not on hold.', 'display']);
+  edit(dir, SUPPLIER_ACTIVE, (r) => void delete r.intended);
+  passes(dir, 'set', 'rule.supplier.active', 'intended.status', 'stated', 'intended.statement', 'Only active suppliers order.');
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE).intended, { status: 'stated', statement: 'Only active suppliers order.' });
+});
+
+test('among several fields, field+ adds an item to a list and field- takes out the one its start names', () => {
+  const dir = copy();
+  refuses(/change one field\. Among other fields, end a list field with \+ to add an item, or with - to take out/, dir, 'set', 'rule.supplier.active', 'statement', 'x', 'enforcement', 'server', '--add');
+  edit(dir, SUPPLIER_ACTIVE, (r) => void (r.knowledge.limitations = ['Only the code was read.']));
+  passes(dir, 'set', 'rule.supplier.active', 'statement', 'Active.', 'knowledge.limitations+', 'Holds were not read.', 'exceptions+', 'A supplier on hold.');
+  const { statement, knowledge, exceptions } = read(dir, SUPPLIER_ACTIVE);
+  assert.deepStrictEqual([statement, knowledge.limitations, exceptions], ['Active.', ['Only the code was read.', 'Holds were not read.'], ['A supplier on hold.']], 'field+ makes the list when the record has none');
+  passes(dir, 'set', 'rule.supplier.active', 'exceptions-', 'A supplier on', 'exceptions+', 'A supplier under review.');
+  assert.deepStrictEqual(read(dir, SUPPLIER_ACTIVE).exceptions, ['A supplier under review.']);
+  passes(dir, 'set', 'rule.supplier.active', 'exceptions+', 'A supplier under appeal.');
+  refuses(/2 items of exceptions start with "A supplier under"\. Give more of the text\./, dir, 'set', 'rule.supplier.active', 'exceptions-', 'A supplier under');
+});
+
+test('fmap set stamps the current time on evidence for the value now, given as text or as JSON', () => {
+  const dir = copy();
+  for (const [id, args] of [
+    ['ev.shared-rules.supplier-active', ['observed_at', 'now']],
+    ['ev.order-service.submit', ['observed_at', '"now"', 'method', '"Re-read."', '--json']],
+  ]) {
+    const before = new Date().toISOString();
+    passes(dir, 'set', id, ...args);
+    const after = new Date().toISOString();
+    const { observed_at: at } = read(dir, `${E}${id}.json`);
+    assert.ok(before <= at && at <= after, `${id}: ${at} lies between ${before} and ${after}`);
+  }
 });
 
 test('set keeps a number a number, and text text', () => {
@@ -744,9 +783,10 @@ test('a new outcome skeleton carries provenance, and validation asks for its res
 test('one broken transition reads as one unreachable error', () => {
   const dir = copy();
   edit(dir, '.feature-map/workflows/flow.order.submit.json', (w) => void (w.transitions = w.transitions.filter((t) => !(t.from === 'check-lines' && t.to === 'total'))));
-  const out = fmap(dir, 'validate').out;
+  const { code, out } = fmap(dir, 'validate');
+  assert.strictEqual(code, 1, out);
   assert.strictEqual(out.match(/no path from an entry step/g).length, 1, out);
-  assert.match(out, /steps\.total: no path from an entry step reaches this step, nor the 3 step\(s\) after it: check-total, /);
+  assert.match(out, /^ERROR .*flow\.order\.submit\.json: steps\.total: no path from an entry step reaches this step, nor the 3 step\(s\) after it: check-total, /m);
 });
 
 test('set reads several JSON values, and a JSON list adds each item', () => {
@@ -759,16 +799,14 @@ test('set reads several JSON values, and a JSON list adds each item', () => {
   const both = fmap(dir, 'set', 'flow.order.submit', 'actors', '["supplier","buyer"]', 'entry_steps', '["check-supplier"]', '--json');
   assert.strictEqual(both.code, 0, both.out);
   assert.deepStrictEqual(read(dir, FLOW).actors, ['supplier', 'buyer']);
-  // Among pairs, "+" with a JSON list adds each item.
   const transitions = [{ from: 'check-total', to: 'hold', condition: 'held' }, { from: 'hold', to: 'held' }];
   const plus = fmap(dir, 'set', 'flow.order.submit', 'transitions+', JSON.stringify(transitions), 'summary', '"Submitting an order."', '--json');
   assert.strictEqual(plus.code, 0, plus.out);
-  assert.deepStrictEqual(read(dir, FLOW).transitions.slice(-2), transitions);
-  // Plain text among JSON values stays text; a value that starts like JSON must be JSON.
+  assert.deepStrictEqual(read(dir, FLOW).transitions.slice(-2), transitions, 'among pairs, + adds each item of a JSON list');
   const mixed = fmap(dir, 'set', 'flow.order.submit', 'summary', 'What happens when an order is sent.', 'actors', '["supplier"]', '--json');
   assert.strictEqual(mixed.code, 0, mixed.out);
-  assert.deepStrictEqual([read(dir, FLOW).summary, read(dir, FLOW).actors], ['What happens when an order is sent.', ['supplier']]);
-  assert.match(fmap(dir, 'set', 'flow.order.submit', 'actors', '["supplier"', '--json').out, /--json: \["supplier" is not JSON/);
+  assert.deepStrictEqual([read(dir, FLOW).summary, read(dir, FLOW).actors], ['What happens when an order is sent.', ['supplier']], 'plain text among JSON values stays text');
+  refuses(/--json: \["supplier" is not JSON/, dir, 'set', 'flow.order.submit', 'actors', '["supplier"', '--json');
 });
 
 test('show prints the limitations of each evidence record', () => {
@@ -786,11 +824,15 @@ test('set with JSON null takes a field out', () => {
   assert.strictEqual('exceptions' in read(dir, '.feature-map/rules/rule.order.approval-threshold.json'), false);
 });
 
-test('set --add refuses text that is a JSON object for a list of objects, and --after takes the start of a text item', () => {
+test('set --add refuses text that is a JSON object for a list of objects', () => {
   const dir = copy();
   const r = fmap(dir, 'set', 'ev.order-service.submit', 'sources', '{"path": "src/orders/routes.js"}', '--add');
   assert.strictEqual(r.code, 1, r.out);
   assert.match(r.out, /sources takes objects, and .* is JSON\. Run the command again with --json\./);
+});
+
+test('set --after takes the start of a text item', () => {
+  const dir = copy();
   fmap(dir, 'set', 'rule.order.stale-expiry', 'exceptions', 'First exception', '--add');
   fmap(dir, 'set', 'rule.order.stale-expiry', 'exceptions', 'Second exception', '--add');
   const after = fmap(dir, 'set', 'rule.order.stale-expiry', 'exceptions', 'Between', '--add', '--after', 'First');
@@ -843,12 +885,12 @@ test('attach copies a run outside the repository into the map, and validate warn
   fs.rmSync(run, { recursive: true });
   assert.strictEqual(fs.readFileSync(path.join(dir, `.feature-map/artifacts/${id}/report.md`), 'utf8'), '# Run\n');
   assert.ok(read(dir, E + id + '.json').artifacts.includes(`.feature-map/artifacts/${id}/report.md`));
-  assert.notStrictEqual(fmap(dir, 'attach', id, path.join(dir, `.feature-map/artifacts/${id}/report.md`)).code, 0, 'a second copy of the same name is refused');
+  refuses(/artifacts\/ev\.order-service\.run-threshold\/report\.md already exists\. Rename the file, or delete the copy first\./, dir, 'attach', id, path.join(dir, `.feature-map/artifacts/${id}/report.md`));
 });
 
 test('a severity needs an impact, and comes from the fixed scale', () => {
-  rejects(/severity needs an impact/, (dir) => edit(dir, '.feature-map/rules/rule.supplier.active.json', (r) => void (r.severity = 'high')));
-  rejects(/"severe" is not one of critical, high, medium, low/, (dir) => edit(dir, '.feature-map/rules/rule.supplier.active.json', (r) => void Object.assign(r, SUSPENDED, { severity: 'severe' })));
+  rejects(/rule\.supplier\.active\.json: impact: a severity needs an impact/, (dir) => edit(dir, '.feature-map/rules/rule.supplier.active.json', (r) => void (r.severity = 'high')));
+  rejects(/rule\.supplier\.active\.json: severity: "severe" is not one of critical, high, medium, low/, (dir) => edit(dir, '.feature-map/rules/rule.supplier.active.json', (r) => void Object.assign(r, SUSPENDED, { severity: 'severe' })));
 });
 
 const REJECTED = '.feature-map/outcomes/outcome.order.rejected.json';
@@ -936,19 +978,6 @@ test('a task a person performs on screen needs a workflow with steps, and a task
   edit(dir, F + 'feat.supplier.approve.json', (f) => void (f.entry_points[0].type = 'job'));
   const r = fmap(dir, 'validate');
   assert.strictEqual(r.code, 0, r.out);
-});
-
-test('a gap rule reads other records through the map, and a warning-level gap warns instead of failing', () => {
-  const { GAP_RULES } = require('../lib/gaps');
-  const { validateMap } = require('../lib/validate');
-  const flowOf = (d, map) => map.byId.get(d.workflows[0]).data;
-  GAP_RULES.push({ kind: 'feature', gap: 'route', level: 'warning', missing: (d, map) => d.id === 'feat.order.submit' && flowOf(d, map).kind === 'workflow', text: (d, map) => `check the route of ${flowOf(d, map).name}.` });
-  try {
-    const { errors, warnings } = validateMap(require('../lib/store').load(copy()));
-    assert.deepStrictEqual([errors, warnings.filter((w) => w.includes(': route: '))], [[], ['.feature-map/features/feat.order.submit.json: route: check the route of Submit a purchase order.']]);
-  } finally {
-    GAP_RULES.pop();
-  }
 });
 
 test('an open fill task that lists a gap, or an open trace task on the record, lets validation pass until it is complete', () => {

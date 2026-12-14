@@ -4,10 +4,16 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { ACCEPT_PROBE, RUN_FILE, SUMMARY_FILE } = require('../lib/action');
-const { tmp, read, write, edit, fmap, actionRepo, runs, folders, ran, mapChanges, PROVES, ACCEPT, goodFolder, imports, acceptAndImport, mapApart, forbiddingRepo } = require('../testing/harness');
+const { SCHEMA_VERSION } = require('../lib/store');
+const { tmp, read, write, edit, fmap, validates, copy, rejects, actionRepo, folders, ran, mapChanges, RUN, PROVES, ACCEPT, goodFolder, imports, acceptAndImport, mapApart, forbiddingRepo } = require('../testing/harness');
 
-test('action accept writes its three runs to run folders, and changes only the accepted hash in the map', () => {
-  const { dir } = actionRepo();
+const ACTION = '.feature-map/actions/act.order.submit.json';
+
+test('action accept writes its three runs to run folders, and changes only the acceptance in the map', () => {
+  const { dir, base, commit } = actionRepo();
+  edit(dir, ACTION, (a) => void (a.since = base));
+  commit('an action that applies since the first commit');
+  const before = read(dir, ACTION);
   const work = tmp();
   const r = fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', work);
   assert.strictEqual(r.code, 0, r.out);
@@ -24,21 +30,20 @@ test('action accept writes its three runs to run folders, and changes only the a
   assert.match(badRecord.runtime.conditions, /"unitPrice":10000/, 'the bad-input run records the bad input');
   assert.strictEqual(goodRecord.test.command, 'fmap action accept act.order.submit');
   assert.match(mapChanges(dir), /^M \.feature-map\/actions\/act\.order\.submit\.json$/, 'only the action record changed');
-  const action = read(dir, '.feature-map/actions/act.order.submit.json');
-  assert.match(action.accepted.check, /^[0-9a-f]{64}$/);
-  assert.strictEqual(action.accepted.evidence, goodRecord.id, 'the acceptance names the good-input run');
+  const { accepted, ...rest } = read(dir, ACTION);
+  assert.deepStrictEqual(rest, before, 'only the acceptance changed in the action record');
+  assert.match(accepted.check, /^[0-9a-f]{64}$/);
+  assert.strictEqual(accepted.evidence, goodRecord.id, 'the acceptance names the good-input run');
   assert.ok(r.out.includes(`fmap import ${good}`), `the output says to import the good input run\n${r.out}`);
   const dangling = fmap(dir, 'validate');
   assert.strictEqual(dangling.code, 1, 'an acceptance names a run that the map holds');
   assert.match(dangling.out, new RegExp(`accepted\\.evidence: ${goodRecord.id.replace(/\./g, '\\.')} is no record in the map\\. Import the good input run of the acceptance with fmap import <run folder>`));
   assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: untested/, 'a run counts only once it is in the map');
-  for (const f of [alone, bad]) assert.match(fmap(dir, 'import', f).out, /expected to fail, to show that the check can fail/, 'import refuses a probe run');
   imports(dir, good);
   assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: trusted/);
 
-  // A changed check has not shown that it can fail.
   fs.appendFileSync(path.join(dir, '.feature-map/actions/act.order.submit/check.js'), '\n// reworded\n');
-  assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: unaccepted/);
+  assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: unaccepted/, 'a changed check has not shown that it can fail');
 });
 
 test('action accept holds no lock on the map while its scripts run', () => {
@@ -64,6 +69,15 @@ test('action accept refuses a check that passes without the action or on bad inp
   assert.deepStrictEqual(ran(work).map((x) => x.test.result), ['passed', 'passed', 'passed'], 'FMAP_WORK names the work folder, and each run has its folder');
   imports(dir, goodFolder(work));
   assert.match(fmap(dir, 'show', 'act.order.submit').out, /Trust: unaccepted/);
+  const rows = [
+    ['passes only without the action', "if (order && order.status !== 'pending_approval') throw new Error('not pending');", ['check alone']],
+    ['passes only on the bad input', "if (!order) throw new Error('no order');", ['bad input']],
+  ];
+  assert.deepStrictEqual(rows.map(([name, body]) => {
+    fs.writeFileSync(path.join(dir, '.feature-map/actions/act.order.submit/check.js'), `module.exports = (input, order) => { ${body} return {}; };\n`);
+    const one = fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
+    return [name, [...one.out.matchAll(/^(.*): passed, and it should fail/gm)].map((m) => m[1]), one.code, read(dir, ACTION).accepted];
+  }), rows.map(([name, , passed]) => [name, passed, 1, undefined]));
 });
 
 test('action accept does not count a check that crashes without navigate as failing', () => {
@@ -97,13 +111,9 @@ test('the coverage report lists each action with its trust, and each entry point
   assert.match(coverage(), /- \*\*trusted\*\* Submit a purchase order/);
 });
 
-test('action accept refuses an acceptance with no proves sentence, and an edit to the check voids the sentence', () => {
+test('the proves sentence of an acceptance holds until the check changes', () => {
   const { dir } = actionRepo();
   const noProves = ACCEPT.slice(0, -2);
-  const refused = fmap(dir, ...noProves, '--bad-input', 'unitPrice=10000', '--work', tmp());
-  assert.strictEqual(refused.code, 1, refused.out);
-  assert.match(refused.out, /needs --proves/);
-  assert.deepStrictEqual(runs(dir), [], 'nothing ran');
   assert.strictEqual(fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp()).code, 0);
   const file = '.feature-map/actions/act.order.submit.json';
   const { accepted } = read(dir, file);
@@ -126,111 +136,93 @@ test('action accept refuses an acceptance with no proves sentence, and an edit t
   assert.match(warned.out, /accepted\.proves: the acceptance has no proves sentence/);
 });
 
+const query = 'grep -rn /admin/suppliers src';
+const withForbid = (forbid) => (dir) => write(dir, ACTION, {
+  schema_version: SCHEMA_VERSION, id: 'act.order.submit', kind: 'action', name: 'Submit a purchase order', feature: 'feat.order.submit', entry: 'entry.order.submit.api', outcome: 'outcome.order.pending-approval', forbid,
+});
+function acceptsForbid(forbid) {
+  const dir = copy();
+  withForbid(forbid)(dir);
+  validates(dir);
+}
+
 test('an action record names each direct route to a forbidden target, or why the route does not apply, each backed by a query that shows it', () => {
-  const { dir } = actionRepo();
-  const file = '.feature-map/actions/act.order.submit.json';
-  const query = (q) => `grep -rn ${q} src`;
-  edit(dir, file, (a) => Object.assign(a, {
-    forbid: {
-      target: '/admin/suppliers', kind: 'page', lands_on: '/sign-in',
-      typed_url: { node: '/admin/suppliers', query: query('/admin/suppliers') },
-      direct_post: { na: 'no-form', query: query('/admin/suppliers') },
-    },
-  }));
-  const valid = fmap(dir, 'validate');
-  assert.strictEqual(valid.code, 0, valid.out);
-  edit(dir, file, (a) => void delete a.forbid.lands_on);
-  assert.match(fmap(dir, 'validate').out, /forbid\.lands_on: a page target needs lands_on/);
-  edit(dir, file, (a) => void (a.forbid.lands_on = '/sign-in'));
-  edit(dir, file, (a) => void (a.forbid.direct_proc = { na: 'no-reason', query: query('x') }));
-  assert.match(fmap(dir, 'validate').out, /forbid\.direct_proc\.na: "no-reason" is not one of no-form, page-gate, no-page/);
-  edit(dir, file, (a) => void (a.forbid.direct_proc = { node: 'approve_supplier', na: 'no-page', query: query('x') }));
-  assert.match(fmap(dir, 'validate').out, /forbid\.direct_proc: give exactly one of node, what the route tries, or na/);
-  edit(dir, file, (a) => void (a.forbid.direct_proc = { node: 'approve_supplier' }));
-  assert.match(fmap(dir, 'validate').out, /forbid\.direct_proc: missing required property "query"/);
-  edit(dir, file, (a) => void (delete a.forbid.direct_proc, delete a.forbid.typed_url));
-  const noUrl = fmap(dir, 'validate');
-  assert.notStrictEqual(noUrl.code, 0);
-  assert.match(noUrl.out, /forbid\.typed_url: a page target needs a typed_url slot/);
-  edit(dir, file, (a) => void (a.forbid.kind = 'procedure', delete a.forbid.lands_on));
-  assert.strictEqual(fmap(dir, 'validate').code, 0, 'a procedure target needs no typed_url and no lands_on');
+  const page = {
+    target: '/admin/suppliers', kind: 'page', lands_on: '/sign-in',
+    typed_url: { node: '/admin/suppliers', query },
+    direct_post: { na: 'no-form', query },
+  };
+  acceptsForbid(page);
+  acceptsForbid({ target: '/admin/suppliers', kind: 'procedure', direct_post: page.direct_post });
+  for (const [pattern, change] of [
+    [/forbid\.lands_on: a page target needs lands_on/, { lands_on: undefined }],
+    [/forbid\.direct_proc\.na: "no-reason" is not one of no-form, page-gate, no-page/, { direct_proc: { na: 'no-reason', query } }],
+    [/forbid\.direct_proc: give exactly one of node, what the route tries, or na/, { direct_proc: { node: 'approve_supplier', na: 'no-page', query } }],
+    [/forbid\.direct_proc: missing required property "query"/, { direct_proc: { node: 'approve_supplier' } }],
+    [/forbid\.typed_url: a page target needs a typed_url slot/, { typed_url: undefined }],
+  ]) rejects(pattern, withForbid({ ...page, ...change }));
 });
 
 test('each page route of a forbid block may name its own lands_on, and the block\'s lands_on is the default', () => {
-  const { dir } = actionRepo();
-  const file = '.feature-map/actions/act.order.submit.json';
-  const query = 'grep -rn /admin/suppliers src';
-  edit(dir, file, (a) => Object.assign(a, {
-    forbid: {
-      target: '/admin/suppliers', kind: 'page',
-      typed_url: { node: '/admin/suppliers', query, lands_on: '/sign-in' },
-      direct_post: { node: '/admin/suppliers', query, lands_on: '/choose-preference' },
-    },
-  }));
-  const valid = fmap(dir, 'validate');
-  assert.strictEqual(valid.code, 0, valid.out);
-  edit(dir, file, (a) => void delete a.forbid.direct_post.lands_on);
-  assert.match(fmap(dir, 'validate').out, /forbid\.lands_on: a page target needs lands_on[^\n]*direct_post/);
-  edit(dir, file, (a) => void (a.forbid.lands_on = '/sign-in'));
-  assert.strictEqual(fmap(dir, 'validate').code, 0, 'the block\'s lands_on serves the route that names none');
-  edit(dir, file, (a) => void (a.forbid.direct_proc = { node: 'approve_supplier', query, lands_on: '/sign-in' }));
-  assert.match(fmap(dir, 'validate').out, /forbid\.direct_proc\.lands_on: a procedure call lands on no page/);
+  const page = {
+    target: '/admin/suppliers', kind: 'page',
+    typed_url: { node: '/admin/suppliers', query, lands_on: '/sign-in' },
+    direct_post: { node: '/admin/suppliers', query, lands_on: '/choose-preference' },
+  };
+  const unnamed = { direct_post: { node: '/admin/suppliers', query } };
+  acceptsForbid(page);
+  acceptsForbid({ ...page, ...unnamed, lands_on: '/sign-in' });
+  rejects(/forbid\.lands_on: a page target needs lands_on[^\n]*direct_post/, withForbid({ ...page, ...unnamed }));
+  rejects(/forbid\.direct_proc\.lands_on: a procedure call lands on no page/, withForbid({ ...page, direct_proc: { node: 'approve_supplier', query, lands_on: '/sign-in' } }));
 });
 
 test('action accept refuses a forbidding check whose good run does not show the typed URL landing on lands_on', () => {
-  const error = forbiddingRepo('http://localhost:3000/error');
-  const r = fmap(error.dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
+  const { dir } = forbiddingRepo('http://localhost:3000/error');
+  const r = fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
   assert.strictEqual(r.code, 1, r.out);
   assert.match(r.out, /good input: passed, but the typed URL landed on http:\/\/localhost:3000\/error, not on \/sign-in[\s\S]*not accepted/);
-  assert.strictEqual(read(error.dir, '.feature-map/actions/act.order.submit.json').accepted, undefined);
-  const silent = forbiddingRepo(null);
-  assert.match(fmap(silent.dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp()).out, /names no page it landed on\. Pass landed: \{ url, status \} to forbid\(\)/);
-  const right = forbiddingRepo('http://localhost:3000/app/Sign-In/?from=admin');
-  const ok = fmap(right.dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
-  assert.strictEqual(ok.code, 0, ok.out);
+  assert.strictEqual(read(dir, ACTION).accepted, undefined);
 });
 
-test('action accept checks every page route\'s landing against that route\'s own lands_on', () => {
-  const query = 'grep -rn /admin/suppliers src';
-  const forbid = {
-    target: '/admin/suppliers', kind: 'page', lands_on: '/sign-in',
-    typed_url: { node: '/admin/suppliers', query },
-    direct_post: { node: '/admin/suppliers', query, lands_on: '/choose-preference' },
-  };
-  const routes = (posted) => [
-    { slot: 'typed_url', target: '/admin/suppliers', refused: true, landed: { url: 'http://localhost:3000/sign-in', status: 200 } },
-    { slot: 'direct_post', target: '/admin/suppliers', refused: true, ...(posted ? { landed: { url: posted, status: 200 } } : {}) },
+test('a page route shows its refusal only by landing on its own lands_on, given as a URL path or as a grapher node ID', () => {
+  const { dir } = actionRepo();
+  const work = tmp();
+  for (const price of ['10000', '10001']) fmap(dir, ...RUN.slice(0, -1), `unitPrice=${price}`, '--work', work);
+  const [failed, passed] = folders(work);
+  const typed = { node: '/admin/suppliers', query };
+  const oneRoute = { target: '/admin/suppliers', kind: 'page', lands_on: '/sign-in', typed_url: typed };
+  const twoRoutes = { ...oneRoute, direct_post: { ...typed, lands_on: '/choose-preference' } };
+  const byNode = { target: 'web/app/home.asp', kind: 'page', lands_on: 'web/app/security/renew-password.asp', typed_url: { node: 'web/app/home.asp', query: 'node web/app/home.asp' } };
+  const at = (slot, url) => ({ slot, target: '/admin/suppliers', refused: true, ...(url ? { landed: { url, status: 200 } } : {}) });
+  const signIn = at('typed_url', 'http://localhost:3000/sign-in');
+  const rows = [
+    ['no page', oneRoute, [at('typed_url')], "the check's typed_url route names no page it landed on. Pass landed: { url, status } to forbid()"],
+    ['the page under an application folder, in other case, with a query', oneRoute, [at('typed_url', 'http://localhost:3000/app/Sign-In/?from=admin')], null],
+    ['the second route on the default page', twoRoutes, [signIn, at('direct_post', 'http://localhost:3000/sign-in')], "the direct_post route landed on http://localhost:3000/sign-in, not on /choose-preference, the page the direct_post route's lands_on names"],
+    ['the second route on no page', twoRoutes, [signIn, at('direct_post')], "the check's direct_post route names no page it landed on. Pass landed: { url, status } to forbid()"],
+    ['each route on its own page', twoRoutes, [signIn, at('direct_post', 'http://localhost:3000/choose-preference')], null],
+    ['the page a node ID ends with', byNode, [at('typed_url', 'http://localhost:3000/security/renew-password.asp')], null],
+    ['another page in the folder of the node ID', byNode, [at('typed_url', 'http://localhost:3000/security/expired.asp')], "the typed URL landed on http://localhost:3000/security/expired.asp, not on web/app/security/renew-password.asp, the page the typed_url route's lands_on names"],
   ];
-  const accept = (posted) => fmap(forbiddingRepo(null, { forbid, forbids: routes(posted) }).dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
-  const onDefault = accept('http://localhost:3000/sign-in');
-  assert.strictEqual(onDefault.code, 1, onDefault.out);
-  assert.match(onDefault.out, /the direct_post route landed on http:\/\/localhost:3000\/sign-in, not on \/choose-preference/);
-  assert.match(accept(null).out, /the check's direct_post route names no page it landed on/);
-  const ok = accept('http://localhost:3000/choose-preference');
-  assert.strictEqual(ok.code, 0, ok.out);
-});
-
-test('a lands_on given as a grapher node ID matches the page at the end of its path', () => {
-  const r = forbiddingRepo('http://localhost:3000/security/renew-password.asp', {
-    forbid: { target: 'web/app/home.asp', kind: 'page', lands_on: 'web/app/security/renew-password.asp', typed_url: { node: 'web/app/home.asp', query: 'node web/app/home.asp' } },
-  });
-  const ok = fmap(r.dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp());
-  assert.strictEqual(ok.code, 0, ok.out);
-  const elsewhere = forbiddingRepo('http://localhost:3000/security/expired.asp', {
-    forbid: { target: 'web/app/home.asp', kind: 'page', lands_on: 'web/app/security/renew-password.asp', typed_url: { node: 'web/app/home.asp', query: 'node web/app/home.asp' } },
-  });
-  assert.strictEqual(fmap(elsewhere.dir, ...ACCEPT, '--bad-input', 'unitPrice=10000', '--work', tmp()).code, 1, 'another page in the same folder is another page');
+  assert.deepStrictEqual(rows.map(([name, forbid, forbids]) => {
+    edit(dir, ACTION, (a) => void (delete a.accepted, a.forbid = forbid));
+    edit(passed, RUN_FILE, (r) => void (r.forbids = forbids));
+    const r = fmap(dir, 'action', 'accept', 'act.order.submit', '--failed-run', failed, '--passed-run', passed, '--proves', PROVES);
+    return [name, r.code, r.code ? r.out : null, 'accepted' in read(dir, ACTION)];
+  }), rows.map(([name, , , why]) => [name, why ? 1 : 0, why && `act.order.submit is not accepted: ${why}.\n`, !why]));
 });
 
 test('action accept --failed-run and --passed-run accept from a run that failed in its check and one that passed, with no script run', () => {
-  const { dir, map, head } = mapApart();
+  const { dir, map, base, head } = mapApart();
   const work = tmp();
   const run = (price) => fmap(map, 'action', 'run', 'act.order.submit', '--env', 'x', '--input', 'reference=PO-1', '--input', 'quantity=1', '--input', `unitPrice=${price}`, '--work', work, '--source', dir);
   assert.strictEqual(run(10000).code, 1);
   assert.strictEqual(run(10001).code, 0);
   const [failed, passed] = folders(work);
   assert.match(read(passed, RUN_FILE).check_hash, /^[0-9a-f]{64}$/, 'a run records the hash of its check');
-  const from = (f, p, ...more) => fmap(map, 'action', 'accept', 'act.order.submit', '--failed-run', f, '--passed-run', p, '--source', dir, ...more);
+  const from = (f, p, ...more) => fmap(map, 'action', 'accept', 'act.order.submit', '--failed-run', f, '--passed-run', p, '--source', dir, ...more, { FMAP_WORK: work });
+  const ranAgain = path.join(tmp(), 'ran-again');
+  fs.writeFileSync(path.join(map, '.feature-map/actions/act.order.submit/navigate.js'), `require('fs').writeFileSync(${JSON.stringify(ranAgain)}, '');\n`);
   assert.match(from(failed, passed).out, /needs --proves/);
   assert.match(from(passed, passed, '--proves', PROVES).out, /must fail in its check, with the check's own error, and it passed/);
   assert.match(from(failed, failed, '--proves', PROVES).out, /The passed run [^\n]* must pass/);
@@ -241,9 +233,10 @@ test('action accept --failed-run and --passed-run accept from a run that failed 
   assert.strictEqual(action.accepted.evidence, read(passed, RUN_FILE).id);
   assert.strictEqual(action.accepted.proves.sentence, PROVES);
   assert.strictEqual(action.since, head);
-  assert.deepStrictEqual(folders(work), [failed, passed], 'no script ran');
-  assert.strictEqual(fmap(map, 'import', passed, '--source', dir).code, 0);
-  assert.ok(!('check_hash' in runs(map)[0]), 'the hash stays in the run folder');
+  assert.deepStrictEqual([folders(work), fs.existsSync(ranAgain)], [[failed, passed], false], 'no script ran');
+  edit(map, ACTION, (a) => void (a.since = base));
+  assert.strictEqual(from(failed, passed, '--proves', PROVES).code, 0);
+  assert.strictEqual(read(map, ACTION).since, base, 'a since commit the action has stays');
   fs.appendFileSync(path.join(map, '.feature-map/actions/act.order.submit/check.js'), '\n// reworded\n');
   assert.match(from(failed, passed, '--proves', PROVES).out, /ran another check than act\.order\.submit\/check\.js holds now/);
   const old = read(failed, RUN_FILE);
@@ -252,12 +245,20 @@ test('action accept --failed-run and --passed-run accept from a run that failed 
   assert.match(from(failed, passed, '--proves', PROVES).out, /does not record the hash of the check it ran\. Run act\.order\.submit again with fmap action run, which records the hash, and pass that run\./);
 });
 
-test('action accept needs a bad input that differs from the good one', () => {
+test('action accept runs no script without a proves sentence, or without a bad input that differs from the good one', () => {
   const { dir } = actionRepo();
-  assert.match(fmap(dir, ...ACCEPT).out, /needs --bad-input/);
-  const bare = fmap(dir, ...ACCEPT.slice(0, -2)).out;
+  const work = tmp();
+  const refused = (...args) => {
+    const r = fmap(dir, ...args, { FMAP_WORK: work });
+    assert.strictEqual(r.code, 1, r.out);
+    return r.out;
+  };
+  const noProves = ACCEPT.slice(0, -2);
+  assert.match(refused(...ACCEPT), /needs --bad-input/);
+  const bare = refused(...noProves);
   assert.match(bare, /needs --bad-input[\s\S]*rule\.order\.approval-threshold: Approval threshold = 10000 currency units/, 'the rule values show before --proves is given');
   assert.doesNotMatch(bare, /needs --proves/);
-  assert.match(fmap(dir, ...ACCEPT, '--bad-input', 'unitPrice=10001').out, /the same as the good input/);
-  assert.deepStrictEqual(runs(dir), [], 'nothing ran');
+  assert.match(refused(...noProves, '--bad-input', 'unitPrice=10000'), /needs --proves/);
+  assert.match(refused(...ACCEPT, '--bad-input', 'unitPrice=10001'), /the same as the good input/);
+  assert.deepStrictEqual(folders(work), [], 'nothing ran');
 });

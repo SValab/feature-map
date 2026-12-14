@@ -1,6 +1,6 @@
 {
   "type": "commonjs",
   "scripts": {
-    "test": "node --test"
+    "test": "node testing/lint.js && node --test"
   }
 }

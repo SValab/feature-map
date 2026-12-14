@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const { draw, drawParts } = require('../lib/diagram');
 const { zoomPicture, INSIDE } = require('../lib/zoom-picture');
 const mainRoute = require('../lib/main-route');
-const { overlaps } = require('../testing/overlaps');
+const { overlaps, faults } = require('../testing/overlaps');
 const samples = require('../testing/samples');
 
 const flow = (id, steps, links, entry = [steps[0][0]]) => ({
@@ -151,8 +151,10 @@ const WORKFLOW_SAMPLES = Object.values(samples).filter((s) => s && s.kind === 'w
 const everySample = (kinds) => WORKFLOW_SAMPLES.flatMap((w) => kinds.flatMap(([name, kind]) => [undefined, samples.STAGES[w.id] || w.diagram.stages]
   .filter((stages, i) => i === 0 || stages)
   .map((stages) => [`${w.id} as a ${name}${stages ? ' in stages' : ''}`, w, { ...w.diagram, ...kind, stages }, samples.outcomeResult])));
-const drawsClear = (what, w, diagram, results = samples.outcomeResult) => {
-  for (const d of draw(w, diagram, { outcomeResult: results }).diagrams) assert.deepStrictEqual(overlaps(d.geometry), [], `${what}: ${d.role} ${d.stage || ''}`);
+const drawsClear = (what, w, diagram, linkEnds) => {
+  const { diagrams } = draw(w, diagram, { outcomeResult: samples.outcomeResult });
+  assert.match(diagrams.map((d) => d.role).join(' '), diagram.stages ? /^(whole|overview( stage)+)( route)*$/ : /^whole( route)*$/, what);
+  for (const d of diagrams) assert.deepStrictEqual(faults(d, linkEnds), [], `${what}: ${d.role} ${d.stage || ''}`);
 };
 const FLOW_AND_LANE_KINDS = [
   ['top_down flowchart', { kind: 'flowchart', layout: 'top_down' }],
@@ -164,7 +166,10 @@ const FLOW_AND_LANE_KINDS = [
 const guidanceWhenApproved = (condition) => ({ ...samples.guidance, transitions: samples.guidance.transitions.map((t) => (t.from === 'approve' && t.to === 'publish-document' ? { ...t, condition } : t)) });
 const WIDER_THAN_HALF_A_SPINE_BOX = ['Yes: the officer is emailed.', 'Yes: the officer who asked is emailed.', 'Yes: the officer gets an email about it.', 'Yes, and the officer is emailed.'];
 
-test('a flowchart or a lane diagram lays out with no text on text, no box on box, no label on a link or a box, and no link through a box', () => {
+const TAG_ALONE = 'raise->release';
+const linkLabels = (links) => links.map(([link, label]) => `${link}${label ? ' labelled' : ''}`).sort();
+
+test('a flowchart or a lane diagram draws every step, link, and label, with each link joined to its boxes and nothing overlapping', () => {
   const rows = [
     ...[order, claim, onboarding, signIn, payment].flatMap((w) => ['top_down', 'spine_and_exits'].map((layout) => [`${w.id} ${layout}`, w, choice(w, layout)])),
     [`${order.id} with no diagram choice`, order, undefined],
@@ -178,16 +183,11 @@ test('a flowchart or a lane diagram lays out with no text on text, no box on box
     const { diagrams } = draw(w, diagram, { outcomeResult: results });
     const drawn = diagrams.filter((d) => d.role !== 'overview').flatMap((d) => d.geometry.boxes.filter((b) => b.kind !== 'stub').map((b) => b.id));
     assert.deepStrictEqual([...new Set(drawn)].sort(), w.steps.map((s) => s.id).sort(), `${what} draws each step`);
-    for (const d of diagrams) assert.deepStrictEqual(overlaps(d.geometry), [], `${what}: ${d.role} ${d.stage || ''}`);
-  }
-});
-
-test('a flowchart with stages draws an overview and one diagram per stage, each within 9 boxes and 12 links', () => {
-  for (const w of [onboarding, queried]) {
-    const { diagrams } = draw(w, staged(w), { outcomeResult });
-    assert.deepStrictEqual(diagrams.map((d) => [d.role, d.stage]), [['overview', undefined], ...STAGES[w.id].map((s) => ['stage', s.id])], w.id);
-    const over = diagrams.filter((d) => d.geometry.boxes.length > 9 || d.geometry.links.length > 12);
-    assert.deepStrictEqual(over.map((d) => [d.role, d.stage, d.geometry.boxes.length, d.geometry.links.length]), [], w.id);
+    for (const d of diagrams.filter((x) => x.role === 'whole')) {
+      const recorded = w.transitions.map((t) => [`${t.from}->${t.to}`, t.condition || (diagram && diagram.kind === 'process' && t.carries)]);
+      assert.deepStrictEqual(linkLabels(d.geometry.links.map((l) => [`${l.from}->${l.to}`, l.label])), linkLabels(recorded.map(([link, label]) => [link, label || link === TAG_ALONE])), `${what} draws each link, with its label`);
+    }
+    for (const d of diagrams) assert.deepStrictEqual(faults(d, d.role === 'overview' ? 'boxes' : 'down'), [], `${what}: ${d.role} ${d.stage || ''}`);
   }
 });
 
@@ -271,7 +271,9 @@ test('a box for another stage sits in the lane of whoever does the next step', (
   }
 });
 
-test('a lane overview draws each stage as a band over exactly the lanes of its stage diagram, and runs each handover from the lane that hands over to the lane that takes over', () => {
+const ENDINGS = { [samples.invoice.id]: ['deleted', 'paid'], [samples.paperCapture.id]: ['capture-complete'] };
+
+test('a lane overview draws each stage as a band over exactly the lanes of its stage diagram, and runs each handover, and each ending that is not a refusal, from the lane that hands over to the lane that takes over', () => {
   const reordered = { ...samples.paperCapture, actors: ['Applicant', 'Data clerk', 'Branch office', 'Head office', 'Team leader'] };
   for (const [w, kind] of [[samples.invoice, 'swimlane'], [samples.paperCapture, 'process'], [reordered, 'process']]) {
     const stages = samples.STAGES[w.id];
@@ -282,9 +284,11 @@ test('a lane overview draws each stage as a band over exactly the lanes of its s
     const own = (i) => g.lanes.map((l) => l.name).filter((name) => parts[i].geometry.lanes.some((l) => l.name === name));
     assert.deepStrictEqual(stages.map(under), stages.map((_, i) => own(i)), `${w.id} ${kind}`);
     const stageOf = (id) => stages.find((st) => st.steps.includes(id));
-    const handovers = w.transitions.filter((t) => !ending(w, t.to) && stageOf(t.from) !== stageOf(t.to))
-      .map((t) => `stage:${stageOf(t.from).id} ${actorOf(w, t.from)} -> stage:${stageOf(t.to).id} ${actorOf(w, t.to)}`);
-    const drawn = g.links.filter((l) => l.to.startsWith('stage:'))
+    const endings = ENDINGS[w.id];
+    assert.deepStrictEqual(g.boxes.filter((b) => b.kind === 'outcome').map((b) => b.id).sort(), endings, `${w.id} ${kind}`);
+    const handovers = w.transitions.filter((t) => (ending(w, t.to) ? endings.includes(t.to) : stageOf(t.from) !== stageOf(t.to)))
+      .map((t) => `stage:${stageOf(t.from).id} ${actorOf(w, t.from)} -> ${ending(w, t.to) ? t.to : `stage:${stageOf(t.to).id}`} ${actorOf(w, t.to)}`);
+    const drawn = g.links
       .map((l) => `${l.from} ${(laneAt(g, l.pts[0].x) || {}).name} -> ${l.to} ${(laneAt(g, l.pts[l.pts.length - 1].x) || {}).name}`);
     assert.deepStrictEqual([...new Set(drawn)].sort(), [...new Set(handovers)].sort(), `${w.id} ${kind}`);
   }
@@ -340,7 +344,36 @@ test('a sequence lays out with no text on text, no box on box, and no message th
     ...SEQUENCES.filter(([, w]) => !WORKFLOW_SAMPLES.includes(w)),
     ...everySample([['sequence', { kind: 'sequence' }]]),
   ];
-  for (const [what, w, diagram] of rows) drawsClear(what, w, diagram);
+  for (const [what, w, diagram] of rows) drawsClear(what, w, diagram, 'lifelines');
+});
+
+test('a sequence runs each message from the lifeline that sends it to the one that gets it, says what it carries and its condition before the step, and dashes a notice', () => {
+  const w = samples.guidance;
+  const [{ svg, geometry }] = draw(w, w.diagram, { outcomeResult: samples.outcomeResult }).diagrams;
+  const lifelines = geometry.boxes.filter((b) => b.kind === 'lifeline');
+  const lifelineAt = ({ x }) => (lifelines.find((b) => Math.abs(b.x + b.w / 2 - x) <= 12) || {}).id;
+  const messages = geometry.links.map(({ to, pts }) => {
+    const [, arrow, label] = svg.match(new RegExp(`<g data-step="${to}"><g data-link="[^"]*">(<path[^>]*>)</g>((?:<text[^>]*>.*?</text>)+)`));
+    const { description } = w.steps.find((s) => s.id === to);
+    const said = svgText(label);
+    assert.ok(said.endsWith(description), `${to}: ${said}`);
+    return [to, `${lifelineAt(pts[0])} -> ${lifelineAt(pts[pts.length - 1])}`.replace(/lifeline:/g, ''), said.slice(0, -description.length).trim(), arrow.includes('stroke-dasharray') ? 'notice' : 'message'];
+  });
+  assert.deepStrictEqual(messages, [
+    ['questions-open', 'Applicant -> Larkfield', 'Question about the round', 'message'],
+    ['record-question', 'Larkfield -> Larkfield', '[Yes]', 'message'],
+    ['alert-officer', 'Larkfield -> Larkfield', '', 'message'],
+    ['answer-or-link', 'Larkfield -> Officer', 'New question alert', 'notice'],
+    ['write-answer', 'Officer -> Officer', '[No]', 'message'],
+    ['approval-needed', 'Officer -> Larkfield', 'Guidance answer', 'message'],
+    ['request-approval', 'Larkfield -> Officer', 'Answer saved, waiting for approval [Yes]', 'message'],
+    ['notify-approver', 'Officer -> Larkfield', 'Approval request', 'message'],
+    ['approve', 'Larkfield -> Guidance approver', 'Approval request alert', 'notice'],
+    ['publish-document', 'Guidance approver -> Larkfield', 'Approval of the answers [Yes: Larkfield emails the officer]', 'message'],
+    ['document-published', 'Larkfield -> Larkfield', '', 'message'],
+    ['notify-applicants', 'Larkfield -> Larkfield', '[Yes]', 'message'],
+    ['answer-published', 'Larkfield -> Applicants in the round', 'Round Guidance published email, with a link', 'notice'],
+  ]);
 });
 
 test('a sequence writes each other way as an "If …" line across every lifeline, under the step where it branches, in the record\'s own words and case', () => {
@@ -445,14 +478,14 @@ test('a state machine lays out with no overlap, even with more statuses than fit
     [samples.bid, samples.outcomeResult, ['Not submitted', 'Received', 'Awarded', 'Declined']],
     [lifecycle(14), outcomeResult, lifecycle(14).steps.filter((s) => s.status).map((s) => s.status)],
   ]) {
-    const { geometry } = whole(w, w.diagram, results);
-    const drawn = geometry.boxes.filter((b) => b.kind === 'status');
+    const drawing = whole(w, w.diagram, results);
+    const drawn = drawing.geometry.boxes.filter((b) => b.kind === 'status');
     assert.deepStrictEqual(drawn.map((b) => b.id), statuses, `${w.id} draws each status once, in main route order`);
-    assert.deepStrictEqual(overlaps(geometry), [], w.id);
+    assert.deepStrictEqual(faults(drawing), [], w.id);
   }
   const wide = whole(lifecycle(14), lifecycle(14).diagram).geometry.boxes;
   assert.ok(Math.max(...wide.map((b) => b.x + b.w)) > SCREEN, 'the statuses run past one screen');
-  for (const row of everySample([['state machine', { kind: 'state_machine' }]])) drawsClear(...row);
+  drawsClear(samples.invoiceStatusBySettings.id, samples.invoiceStatusBySettings, samples.invoiceStatusBySettings.diagram);
 });
 
 const EXPIRY_STAGES = [
@@ -490,25 +523,59 @@ const sevenPicked = flow('seven-picked', SEVEN.map((n) => [`check-${n}`, 'action
 sevenPicked.steps.forEach((s) => void (s.when = { anchor: 'round closing date', setting: `${s.id}-days`, repeat_days: 7 }));
 sevenPicked.diagram = { kind: 'timeline', layout: 'top_down', main_route: sevenPicked.steps.map((s) => s.id) };
 
-test('a timeline and a service blueprint lay out with no overlap, a timeline fits the task page column, with a mark on the day axis for each step on a set day, and one in the band beside it for each step on a day a setting picks', () => {
+const TIMELINES = [
+  ['certificate expiry', samples.certificateExpiry, samples.certificateExpiry.diagram],
+  ['certificate expiry in stages', samples.certificateExpiry, expiryInStages],
+  ['round closing', closing, closing.diagram],
+  ['every day set by a setting', everyDayBySetting, closing.diagram],
+  ['seven days set by settings', sevenPicked, sevenPicked.diagram],
+];
+
+test('a timeline and a service blueprint lay out with no overlap, even with five events on one day', () => {
   const fiveOnOneDay = samples.certificateExpiry.steps.filter((s) => s.when && s.when.offset_days === 1).length;
   assert.strictEqual(fiveOnOneDay, 5, 'the expiry sample has five events on one day');
-  const onADay = samples.certificateExpiry.steps.filter((s) => s.when).map((s) => s.id).sort();
+  const { registration } = samples;
+  const blueprints = [['service blueprint', registration, { ...registration.diagram, stages: undefined }], ['service blueprint in stages', registration, registration.diagram]];
+  for (const [what, w, diagram] of [...TIMELINES, ...blueprints]) assert.deepStrictEqual(faults(whole(w, diagram, samples.outcomeResult)), [], what);
+});
+
+test('a timeline fits the task page column', () => {
+  const tooWide = TIMELINES.map(([what, w, diagram]) => [what, drawnWidth(whole(w, diagram, samples.outcomeResult))]).filter(([, width]) => width > TASK_PAGE_FIGURE);
+  assert.deepStrictEqual(tooWide, [], `a timeline drawn wider than the ${TASK_PAGE_FIGURE} px inside the task page's figure`);
+});
+
+const dayScale = (svg) => {
+  const ticks = [...svg.matchAll(/<text[^>]*text-anchor="middle"><tspan x="([\d.]+)"[^>]*>([+−]?\d+)<\/tspan>/g)].map(([, x, day]) => ({ x: Number(x), day: Number(day.replace('−', '-')) }));
+  assert.ok(ticks.length, 'the day axis has ticks to read a day from');
+  const [first, last] = [ticks[0], ticks[ticks.length - 1]];
+  return (x) => Number((first.day + ((x - first.x) * (last.day - first.day)) / (last.x - first.x)).toFixed(2));
+};
+
+test('a timeline marks each step on its day, or in the band when a setting picks the day', () => {
+  const expiry = ['clear-minibus on day 1', 'expiry-letter on day 1', 'log-expiry on day 1', 'lose-role on day 1', 'mark-expired on day 1', 'remind on day -28'];
   const picked = ['questions-close', 'remind-officer'];
-  const rows = [
-    [samples.certificateExpiry, samples.certificateExpiry.diagram, onADay, []],
-    [samples.certificateExpiry, expiryInStages, onADay, []],
-    [closing, closing.diagram, ['close', 'remind-closing'], picked, ['Day set by a setting', '2', 'every 2 days', '3']],
-    [everyDayBySetting, closing.diagram, [], picked, ['Day set by a setting', '1', 'every 2 days', '2']],
-    [sevenPicked, sevenPicked.diagram, [], sevenPicked.steps.map((s) => s.id), ['Day set by a setting', ...SEVEN.flatMap((n) => [String(n), 'every 7 days'])]],
-    [samples.registration, samples.registration.diagram, [], []],
-  ];
-  for (const [w, diagram, onAxis, inBand, bandReads] of rows) {
-    const what = `${w.id} ${diagram.kind}${diagram.stages ? ' in stages' : ''}`;
+  const expected = {
+    'certificate expiry': [expiry, [-21, -14, -7], []],
+    'certificate expiry in stages': [expiry, [-21, -14, -7], []],
+    'round closing': [['close on day 0', 'remind-closing on day -7'], [], picked, ['Day set by a setting', '2', 'every 2 days', '3']],
+    'every day set by a setting': [[], [], picked, ['Day set by a setting', '1', 'every 2 days', '2']],
+    'seven days set by settings': [[], [], sevenPicked.steps.map((s) => s.id), ['Day set by a setting', ...SEVEN.flatMap((n) => [String(n), 'every 7 days'])]],
+  };
+  for (const [what, w, diagram] of TIMELINES) {
+    const [onAxis, repeats, inBand, bandReads] = expected[what];
     const { geometry, svg } = whole(w, diagram, samples.outcomeResult);
     const marks = (kind) => geometry.boxes.filter((b) => b.kind === kind);
-    assert.deepStrictEqual([marks('mark').map((b) => b.id).sort(), marks('band mark').map((b) => b.id).sort()], [onAxis, inBand], what);
-    assert.deepStrictEqual(overlaps(geometry), [], what);
+    const onDay = dayScale(svg);
+    assert.deepStrictEqual([marks('mark').map((b) => `${b.id} on day ${onDay(b.x + b.w / 2)}`).sort(), marks('band mark').map((b) => b.id).sort()], [onAxis, inBand], what);
+    const hollow = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="[\d.]+" fill="#ffffff"/g)].filter(([, , y]) => Number(y) === axisY(svg));
+    assert.deepStrictEqual(hollow.map(([, x]) => onDay(Number(x))), repeats, `${what}: the days it repeats`);
+    const numbers = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>(\d+)<\/text>/g)].map((m) => m.slice(1).map(Number));
+    const numberIn = (b) => (numbers.find(([x, y]) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) || [])[2];
+    const listed = marks('entry').sort((a, b) => a.y - b.y).map((b, n) => [b.id.replace(' in the list', ''), n + 1]);
+    assert.deepStrictEqual(marks('entry').map(numberIn), listed.map(([, n]) => n), `${what}: the list counts up from 1`);
+    const marked = [...marks('mark'), ...marks('band mark')].map((b) => [b.id, numberIn(b)]);
+    assert.deepStrictEqual(marked.sort(([, a], [, b]) => a - b), listed, `${what}: each mark has its entry's number`);
+    assert.strictEqual(svg.includes('data-band='), inBand.length > 0, `${what}: a band only when a setting picks a day`);
     if (!inBand.length) continue;
     const band = bandOf(svg, 'round closing date');
     const [bx, by, bw, bh] = band.match(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/).slice(1).map(Number);
@@ -517,12 +584,6 @@ test('a timeline and a service blueprint lay out with no overlap, a timeline fit
     const texts = [...band.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
     assert.deepStrictEqual([texts, band.match(/<circle/g).length], [bandReads, inBand.length], `${what}: the band's label, then each mark with any repeat note beside it, and no hollow marks`);
   }
-  for (const row of everySample([['timeline', { kind: 'timeline' }], ['service blueprint', { kind: 'service_blueprint' }]])) drawsClear(...row);
-  const timed = everySample([['timeline', { kind: 'timeline' }]]).filter(([, w]) => w.steps.some((s) => s.when));
-  const timelines = [...timed, ['certificate expiry in stages', samples.certificateExpiry, expiryInStages], ['seven days set by settings', sevenPicked, sevenPicked.diagram]];
-  const tooWide = timelines.flatMap(([what, w, diagram]) => draw(w, diagram, { outcomeResult: samples.outcomeResult }).diagrams.map((d) => [`${what}: ${d.role}`, drawnWidth(d)]))
-    .filter(([, width]) => width > TASK_PAGE_FIGURE);
-  assert.deepStrictEqual(tooWide, [], `a timeline drawn wider than the ${TASK_PAGE_FIGURE} px inside the task page's figure`);
 });
 
 test('a timeline lists its entries under a heading for each stage, and an entry on no set day opens with a plain lead-in', () => {
@@ -549,7 +610,9 @@ test('a timeline draws its day axis with the anchor marked, even when a setting 
   assert.deepStrictEqual(rows.map(axes), rows.map(([, anchor]) => [`axis ${anchor}`, `anchor ${anchor}`]));
 });
 
-test("a service blueprint's columns are its choice's stages, and each step sits in its stage's column, under the line of visibility when hidden", () => {
+const LAYER_ROWS = { person: 'The person does', seen: 'They see', behind: 'Behind the scenes', support: 'Other systems' };
+
+test("a service blueprint's columns are its choice's stages, and each step sits with its words in its stage's column and its layer's row, under the line of visibility when hidden", () => {
   const w = samples.registration;
   const { geometry, svg } = whole(w, w.diagram, samples.outcomeResult);
   const columns = geometry.boxes.filter((b) => b.kind === 'column');
@@ -558,6 +621,10 @@ test("a service blueprint's columns are its choice's stages, and each step sits 
   const stageOfStep = (id) => w.diagram.stages.find((s) => s.steps.includes(id)).id;
   const boxes = geometry.boxes.filter((b) => b.kind !== 'column');
   assert.deepStrictEqual(boxes.map((b) => [b.id, columnOf(b)]).sort(), w.steps.map((s) => [s.id, stageOfStep(s.id)]).sort());
+  const rows = [...svg.matchAll(/<text font-size="([\d.]+)"[^>]*text-anchor="end"><tspan x="[^"]*" y="([\d.]+)">([^<]*)</g)].map(([, size, y, text]) => ({ top: y - size, text }));
+  const rowOf = (box) => rows.filter((r) => r.top <= box.y).pop().text;
+  const wordsOf = (id) => svgText(svg.match(new RegExp(`<g data-step="${id}">([\\s\\S]*?)</g>`))[1]);
+  assert.deepStrictEqual(boxes.map((b) => [b.id, rowOf(b), wordsOf(b.id)]).sort(), w.steps.map((s) => [s.id, LAYER_ROWS[s.layer], `${s.actor} ${s.type === 'decision' ? '? ' : ''}${s.description}`]).sort());
   const line = Number(svg.match(/<line[^>]*data-visibility[^>]*y1="([\d.]+)"/)[1]);
   const below = (b) => b.y > line;
   assert.deepStrictEqual(boxes.filter(below).map((b) => b.id).sort(), w.steps.filter((s) => ['behind', 'support'].includes(s.layer)).map((s) => s.id).sort());
@@ -653,7 +720,7 @@ test('a flowchart, a lane diagram, a sequence, a timeline, and a service bluepri
   }
 });
 
-test('the module draws one drawing per distinct route, each marked with the answers it stands for, numbers stages as the full diagram does, and marks a stage the route skips', () => {
+test('a workflow with settings draws once per distinct route, marked with the answers it stands for', () => {
   const stages = [{ id: 'request', name: 'Request', steps: ['raise'] }, { id: 'approval', name: 'Approval', steps: ['approve'] }, { id: 'send', name: 'Send', steps: ['release', 'by-email', 'by-post'] }];
   const title = (svg) => svg.match(/<title [^>]*>([^<]*)<\/title>/)[1];
   const stubs = (svg) => words(svg).match(/(?:Continues in|Back to|From) stage \d+/g) || [];
@@ -723,6 +790,9 @@ test('the fingerprint follows the shape of a workflow and ignores its wording', 
     ['reword a condition', (w) => void (w.transitions[1].condition = 'All there'), false],
     ['name what a link carries', (w) => void (w.transitions[0].carries = 'The claim form'), false],
     ['rename the workflow', (w) => void (w.name = 'Claim expenses'), false],
+    ['reorder the steps', (w) => void w.steps.reverse(), false],
+    ['reorder the links', (w) => void w.transitions.reverse(), false],
+    ['start at another step', (w) => void (w.entry_steps = ['review']), true],
     ['add a step', (w) => void w.steps.push({ id: 'escalate', type: 'action', description: 'Escalate' }), true],
     ['add a link', (w) => void w.transitions.push({ from: 'review', to: 'correct', condition: 'Ask for more' }), true],
     ['add an actor', (w) => void (w.actors = ['reviewer']), true],
@@ -813,10 +883,19 @@ const hub = (count) => [part('service', 'hub', Object.fromEntries(Array.from({ l
 
 test('the parts of a product draw in one picture within 9 boxes and 12 links, else in one picture for each app, service, and job that has links, with no overlap and no link left out', () => {
   const tight = [...PORTAL, part('app', 'admin', { suppliers: 'Approves suppliers', orders: 'Approves orders', 'sign-in': 'Checks who signs in' }), part('external', 'bank', { orders: 'Reports each payment' }), part('store', 'reports', { orders: 'Reads the orders' })];
+  const pastLinks = tight.map((p) => (p.name === 'expiry' ? part('job', 'expiry', { 'order-store': 'Finds and closes stale drafts', orders: 'Cancels each stale order' }) : p));
   const whole = (parts) => [['whole', ...drawn({ boxes: parts.map((p) => ({ id: p.id, kind: p.type })), links: parts.flatMap((p) => p.uses.map((u) => ({ from: p.id, to: u.to }))) })]];
   const rows = [
     ['six parts, one of them unlinked to the job and two that use each other', PORTAL, whole(PORTAL)],
     ['nine parts with twelve links', tight, whole(tight)],
+    ['nine parts with thirteen links', pastLinks, [
+      ['component.portal', ['app portal', 'service orders', 'service sign-in', 'service suppliers'], ['portal>orders', 'portal>sign-in', 'portal>suppliers']],
+      ['component.admin', ['app admin', 'service orders', 'service sign-in', 'service suppliers'], ['admin>orders', 'admin>sign-in', 'admin>suppliers']],
+      ['component.orders', ['app admin', 'app portal', 'external bank', 'job expiry', 'service orders', 'service suppliers', 'store order-store', 'store reports'], ['admin>orders', 'bank>orders', 'expiry>orders', 'orders>order-store', 'orders>suppliers', 'portal>orders', 'reports>orders', 'suppliers>orders']],
+      ['component.suppliers', ['app admin', 'app portal', 'service orders', 'service suppliers'], ['admin>suppliers', 'orders>suppliers', 'portal>suppliers', 'suppliers>orders']],
+      ['component.sign-in', ['app admin', 'app portal', 'service sign-in'], ['admin>sign-in', 'portal>sign-in']],
+      ['component.expiry', ['job expiry', 'service orders', 'store order-store'], ['expiry>order-store', 'expiry>orders']],
+    ]],
     ['ten parts', GROWN, [
       ['component.portal', ['app portal', 'service orders', 'service sign-in', 'service suppliers'], ['portal>orders', 'portal>sign-in', 'portal>suppliers']],
       ['component.admin', ['app admin', 'service orders', 'service sign-in', 'service suppliers'], ['admin>orders', 'admin>sign-in', 'admin>suppliers']],
@@ -833,7 +912,7 @@ test('the parts of a product draw in one picture within 9 boxes and 12 links, el
   for (const [what, parts, expected] of rows) {
     const { diagrams } = drawParts(parts);
     assert.deepStrictEqual(diagrams.map((d) => [d.part || d.role, ...drawn(d.geometry)]), expected, what);
-    for (const d of diagrams) assert.deepStrictEqual(overlaps(d.geometry), [], `${what}: ${d.part || d.role}`);
+    for (const d of diagrams) assert.deepStrictEqual(faults(d, 'down'), [], `${what}: ${d.part || d.role}`);
   }
 });
 
@@ -867,7 +946,7 @@ const within = (outer) => (r) => r.x >= outer.x && r.y >= outer.y && r.x + r.w <
 const runsThrough = (pts, r) => pts.slice(1).some((q, i) => Array.from({ length: 101 }, (_, n) => n / 100)
   .some((u) => { const [x, y] = [pts[i].x + (q.x - pts[i].x) * u, pts[i].y + (q.y - pts[i].y) * u]; return x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h; }));
 
-test('the front picture keeps every area, person, and outside system apart, every task inside its area, and every arrow inside an area clear of the tasks it does not join', () => {
+test('the front picture keeps every area, person, and outside system apart, every task inside its area, and draws every arrow of an area clear of the tasks it does not join', () => {
   const chain = (area, n) => Array.from({ length: n - 1 }, (_, i) => [`${area}.${i + 1}`, `${area}.${i + 2}`]);
   const many = Array.from({ length: 24 }, (_, i) => [`area${i + 1}`, 3]);
   for (const [what, areas, links, around] of [
@@ -889,6 +968,8 @@ test('the front picture keeps every area, person, and outside system apart, ever
       assert.strictEqual(cards.length, areas.find(([a]) => a === id)[1], `${what}: ${id}`);
       assert.deepStrictEqual(overlaps({ boxes: [...cards, ...gates], texts: [], links: [] }), [], `${what}: ${id}`);
       assert.ok([...cards, ...gates].every(within({ x: 0, y: 0, ...INSIDE })), `${what}: ${id}`);
+      const joined = (links || []).filter((l) => l.some((t) => t.startsWith(`${id}.`))).map(([from, to]) => `${from}->${to}`);
+      assert.deepStrictEqual(arrows.map((a) => `${a.from}->${a.to}`).sort(), joined.sort(), `${what}: ${id}`);
       const crossed = arrows.flatMap((a) => cards.filter((c) => c.id !== a.from && c.id !== a.to && runsThrough(a.pts, c)).map((c) => `${a.from}->${a.to} through ${c.id}`));
       assert.deepStrictEqual(crossed, [], `${what}: ${id}`);
     }

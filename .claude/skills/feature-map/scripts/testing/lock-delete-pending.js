@@ -12,3 +12,8 @@ fs.writeFileSync = function (file, data, options) {
   }
   return create.apply(this, arguments);
 };
+process.on('exit', () => {
+  if (!refusals) return;
+  console.error(`${refusals} of the 3 refusals of .feature-map/.lock were never asked for`);
+  process.exitCode = 1;
+});

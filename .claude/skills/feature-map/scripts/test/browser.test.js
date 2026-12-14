@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { tmp, write, edit, fmap, repo, copy } = require('../testing/harness');
+const { tmp, read, write, edit, fmap, repo, copy } = require('../testing/harness');
 const { chrome } = require('../testing/chrome');
 const { SCHEMA_VERSION } = require('../lib/store');
 const { guidanceBySettings: clarify, invoiceStatusBySettings: invoiceLife, roundClosing, bid: wideFlowchart, paperCapture: narrowFlowchart, STAGES } = require('../testing/samples');
@@ -15,6 +15,8 @@ const REMINDER_CLAIMS_APPROVAL = { 'guidance-approval': 'required' };
 let browser;
 let root;
 let built;
+let stagedRoot;
+const today = () => new Date().toISOString().slice(0, 10);
 before(async () => {
   built = repo();
   built.commit('map');
@@ -44,89 +46,139 @@ before(async () => {
   edit(built.dir, '.feature-map/features/feat.order.expire-stale.json', (f) => void (f.workflows = [wideFlowchart.id, narrowFlowchart.id]));
   const setup = path.join(tmp(), 'northwind.json');
   fs.writeFileSync(setup, JSON.stringify({ setup: 'Northwind Council', settings_read_on: '2026-11-30', settings: [] }));
-  const r = fmap(built.dir, 'manual', '--setup', setup);
-  assert.strictEqual(r.code, 0, r.out);
+  const R = '.feature-map/relationships/';
+  edit(built.dir, `${R}rel.supplier-approve.enables.order-submit.json`, (r) => void Object.assign(r, { from: 'feat.supplier.register', to: 'feat.supplier.approve' }));
+  write(built.dir, `${R}rel.supplier-approved.triggers.supplier-suspend.json`, { ...read(built.dir, `${R}rel.supplier-approved.triggers.order-submit.json`), id: 'rel.supplier-approved.triggers.supplier-suspend', to: 'feat.supplier.suspend' });
+  let r;
+  do {
+    built.date = today();
+    r = fmap(built.dir, 'manual', '--setup', setup);
+    assert.strictEqual(r.code, 0, r.out);
+  } while (today() !== built.date);
   root = path.join(built.dir, '.feature-map/manual');
+
+  const dir = copy();
+  write(dir, `.feature-map/workflows/${clarify.id}.json`, { schema_version: SCHEMA_VERSION, ...clarify, diagram: { ...clarify.diagram, stages: STAGES[clarify.id] } });
+  edit(dir, '.feature-map/features/feat.supplier.register.json', (f) => void (f.workflows = [clarify.id]));
+  edit(dir, '.feature-map/workflows/flow.order.submit.json', (w) => {
+    w.settings = [{ id: 'ordering', name: 'Suppliers order here', set_by: 'organisation', question: 'Do suppliers order here?', values: [{ id: 'on', name: 'On', answer: 'Yes' }, { id: 'off', name: 'Off', answer: 'No' }] }];
+    w.steps.find((s) => s.id === 'check-supplier').only_when = { ordering: 'on' };
+  });
+  const staged = fmap(dir, 'manual');
+  assert.strictEqual(staged.code, 0, staged.out);
+  stagedRoot = path.join(dir, '.feature-map/manual');
   browser = await chrome();
 });
 after(() => browser && browser.close());
 
-const url = (rel) => pathToFileURL(path.join(root, rel)).href;
+const url = (rel, from = root) => pathToFileURL(path.join(from, rel)).href;
 const text = "(e) => e.textContent.replace(/\\s+/g, ' ').trim()";
 const hits = (where) => `[...document.querySelectorAll('${where} a')].map(${text})`;
 const linked = (where) => `[...document.querySelectorAll('${where} a')].map((a) => [(${text})(a), a.getAttribute('href')])`;
 
-test('a click zooms the front picture in from the product to an area to a task, and Back and Esc zoom out again; with the movement switched off each step is there at once, scrolling no longer zooms, and the next visit remembers it', async () => {
-  const wide = { width: 1280, height: 800 };
-  const tab = await browser.open(url('index.html'), wide);
-  const place = "(decodeURIComponent(location.hash.slice(1)) || 'product')";
+const WIDE = { width: 1280, height: 800 };
+const [AREA, TASK] = ['domain.supplier-management', 'feat.supplier.approve'];
+const [INTO_AREA, INTO_TASK] = [`.zone[data-id="${AREA}"]>.cover`, `.task[data-id="${TASK}"] .cover`];
+const place = "(decodeURIComponent(location.hash.slice(1)) || 'product')";
+const click = (selector) => `document.querySelector('${selector}').click(), ${place}`;
+const escape = "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))";
+const scale = "new DOMMatrix(getComputedStyle(document.querySelector('.world')).transform).a";
+const open = `[...document.querySelectorAll('.inside.live')].filter((x) => {
+  const [r, s] = [x, document.querySelector('.stage')].map((e) => e.getBoundingClientRect());
+  return r.left < s.left + s.width / 2 && r.right > s.left + s.width / 2 && r.top < s.top + s.height / 2 && r.bottom > s.top + s.height / 2;
+}).map((x) => x.querySelector('.title').textContent)`;
+const scrolls = `(() => {
+  const before = ${scale};
+  const pageMoves = document.querySelector('.stage').dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: 700, clientY: 400, bubbles: true, cancelable: true }));
+  return { zooms: ${scale} > before, pageMoves };
+})()`;
+const switched = "document.querySelector('.movement').getAttribute('aria-checked')";
+const forget = (tab) => () => tab.eval('localStorage.clear()');
+
+test('a click zooms the front picture in from the product to an area to a task, Back and Esc zoom out again, and scrolling zooms', async () => {
+  const tab = await browser.open(url('index.html'), WIDE);
   const arrives = (id) => tab.waitFor(`${place} === '${id}' && ${place}`);
-  const click = (selector) => tab.eval(`document.querySelector('${selector}').click(), ${place}`);
-  const escape = "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))";
-  const [area, task] = ['domain.supplier-management', 'feat.supplier.approve'];
-  const [intoArea, intoTask] = [`.zone[data-id="${area}"]>.cover`, `.task[data-id="${task}"] .cover`];
-  const open = `[...document.querySelectorAll('.inside.live')].filter((x) => {
-    const [r, s] = [x, document.querySelector('.stage')].map((e) => e.getBoundingClientRect());
-    return r.left < s.left + s.width / 2 && r.right > s.left + s.width / 2 && r.top < s.top + s.height / 2 && r.bottom > s.top + s.height / 2;
-  }).map((x) => x.querySelector('.title').textContent)`;
-  const scrolls = "!document.querySelector('.stage').dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: 700, clientY: 400, bubbles: true, cancelable: true }))";
-  const switched = "document.querySelector('.movement').getAttribute('aria-checked')";
 
   assert.deepStrictEqual([await tab.eval(open), await tab.eval(switched)], [[], 'true']);
-  assert.strictEqual(await click(intoArea), 'product', 'the picture moves before it arrives');
-  await arrives(area);
+  assert.strictEqual(await tab.eval(click(INTO_AREA)), 'product', 'the picture moves before it arrives');
+  await arrives(AREA);
   assert.deepStrictEqual(await tab.eval(open), ['Supplier Management']);
-  await click(intoTask);
-  await arrives(task);
+  await tab.eval(click(INTO_TASK));
+  await arrives(TASK);
   assert.deepStrictEqual(await tab.eval(open), ['Supplier Management', 'Approve Supplier']);
   await tab.eval('history.back()');
-  await arrives(area);
+  await arrives(AREA);
   await tab.waitFor(`${open}.length === 1`);
   await tab.eval(escape);
   await arrives('product');
-  assert.strictEqual(await tab.eval(scrolls), true, 'scrolling zooms');
-
-  await tab.go(url('index.html'));
-  await click('.movement');
-  await tab.go(url('index.html'));
-  assert.strictEqual(await tab.eval(switched), 'false');
-  assert.deepStrictEqual([await click(intoArea), await click(intoTask)], [area, task]);
-  assert.strictEqual(await tab.eval(`${escape}, ${place}`), area);
-  assert.strictEqual(await tab.eval(scrolls), false, 'scrolling moves the page instead');
-  await tab.eval('localStorage.clear()');
-
-  const calm = await browser.open(url('index.html'), wide, { calm: true });
-  assert.strictEqual(await calm.eval(switched), 'false', 'a device set to reduce motion starts with it off');
+  assert.deepStrictEqual(await tab.eval(scrolls), { zooms: true, pageMoves: false });
 });
 
-test('on the front picture, a person picked under "Show what matters to" fades what they do not use and draws their threads, the zoom buttons go in and out, Tab goes on inside the place just opened, and the next visit remembers the words', async () => {
-  const tab = await browser.open(url('index.html'), { width: 1280, height: 800 });
-  const picked = `[[...document.querySelectorAll('.zone.dim>.cover b')].map((b) => b.textContent), document.querySelectorAll('.thread.shown').length]`;
-  const pick = (name) => tab.eval(`[...document.querySelectorAll('.lens button')].find((b) => b.textContent === '${name}').click(), ${picked}`);
-  assert.deepStrictEqual([await pick('Administrator'), await pick('Supplier'), await pick('Everyone')], [[['Procurement'], 1], [[], 2], [[], 0]]);
-
-  const scale = "new DOMMatrix(getComputedStyle(document.querySelector('.world')).transform).a";
-  const zoom = (way) => tab.eval(`document.querySelector('[data-zoom=${way}]').click(), ${scale}`);
-  await tab.eval("document.querySelector('.movement').click()");
-  const whole = await tab.eval(scale);
-  const nearer = await zoom('in');
-  assert.ok(nearer > whole, `${nearer} is nearer than ${whole}`);
-  assert.strictEqual(await zoom('all'), whole);
-
-  const visits = await tab.eval('history.length');
-  assert.strictEqual(await tab.eval("document.querySelector('[data-zoom=all]').click(), history.length"), visits, 'the whole product, asked for again, is no new place to go back from');
-
-  await tab.eval(`document.querySelector('.zone[data-id="domain.supplier-management"]>.cover').focus()`);
-  await tab.press('Enter');
-  await tab.waitFor("location.hash === '#domain.supplier-management'");
-  assert.strictEqual(await tab.eval("document.activeElement.getAttribute('aria-label')"), 'Supplier Management');
-  await tab.press('Tab');
-  assert.strictEqual(await tab.eval("document.activeElement.closest('.zone').dataset.id + ' ' + location.hash"), 'domain.supplier-management #domain.supplier-management');
-
-  await tab.eval("document.querySelector('.views [data-view=words]').click()");
+test('with the zoom movement switched off, each step is there at once, scrolling moves the page instead, and the next visit remembers it', async (t) => {
+  const tab = await browser.open(url('index.html'), WIDE);
+  t.after(forget(tab));
+  await tab.eval(click('.movement'));
   await tab.go(url('index.html'));
-  assert.strictEqual(await tab.eval("document.querySelector('main').dataset.view"), 'words');
-  await tab.eval('localStorage.clear()');
+  assert.strictEqual(await tab.eval(switched), 'false');
+  for (const [into, id, title] of [[INTO_AREA, AREA, 'Supplier Management'], [INTO_TASK, TASK, 'Approve Supplier']]) {
+    assert.strictEqual(await tab.eval(click(into)), id);
+    assert.strictEqual((await tab.eval(open)).pop(), title);
+  }
+  assert.strictEqual(await tab.eval(`${escape}, ${place}`), AREA);
+  assert.deepStrictEqual(await tab.eval(scrolls), { zooms: false, pageMoves: true });
+});
+
+test('a device set to reduce motion starts with the zoom movement off', async () => {
+  const tab = await browser.open(url('index.html'), WIDE, { calm: true });
+  assert.strictEqual(await tab.eval(switched), 'false');
+});
+
+test('on the front picture', async (t) => {
+  const tab = await browser.open(url('index.html'), WIDE, { calm: true });
+  t.after(forget(tab));
+
+  await t.test('a handover on the main route is solid and darker than another, and a task that only makes another possible is dashed', async () => {
+    const [main, other, opens] = await tab.eval(`['.link.main', '.link:not(.main,.opens)', '.link.opens'].map((kind) => [...document.querySelectorAll('.inside path' + kind)].map((p) => {
+      const { strokeWidth, strokeDasharray } = getComputedStyle(p);
+      return { width: parseFloat(strokeWidth), dashed: strokeDasharray !== 'none' };
+    }))`);
+    assert.deepStrictEqual([main, other, opens].map((arrows) => [...new Set(arrows.map((a) => a.dashed))]), [[false], [false], [true]]);
+    const widths = (arrows) => arrows.map((a) => a.width);
+    assert.ok(Math.min(...widths(main)) > Math.max(...widths(other)), `${widths(main)} is wider than ${widths(other)}`);
+  });
+
+  await t.test('a person picked under "Show what matters to" fades what they do not use and draws their threads', async () => {
+    const picked = `[[...document.querySelectorAll('.zone')].filter((z) => getComputedStyle(z).opacity < 1).map((z) => z.querySelector(':scope>.cover b').textContent), [...document.querySelectorAll('.thread')].filter((x) => getComputedStyle(x).display !== 'none').length]`;
+    const pick = (name) => tab.eval(`[...document.querySelectorAll('.lens button')].find((b) => b.textContent === '${name}').click(), ${picked}`);
+    assert.deepStrictEqual([await pick('Administrator'), await pick('Supplier'), await pick('Everyone')], [[['Procurement'], 1], [[], 2], [[], 0]]);
+  });
+
+  await t.test('the zoom buttons go in, out, and back to the whole product, which is then no new place to go back from', async () => {
+    const zoom = (way) => tab.eval(`document.querySelector('[data-zoom=${way}]').click(), ${scale}`);
+    const whole = await tab.eval(scale);
+    for (const back of ['out', 'all']) {
+      const nearer = await zoom('in');
+      assert.ok(nearer > whole, `${nearer} is nearer than ${whole}`);
+      assert.strictEqual(await zoom(back), whole, back);
+    }
+    const visits = await tab.eval('history.length');
+    assert.strictEqual(await tab.eval("document.querySelector('[data-zoom=all]').click(), history.length"), visits);
+  });
+
+  await t.test('Tab goes on inside the place just opened', async () => {
+    await tab.eval(`document.querySelector('${INTO_AREA}').focus()`);
+    await tab.press('Enter');
+    await tab.waitFor(`location.hash === '#${AREA}'`);
+    assert.strictEqual(await tab.eval("document.activeElement.getAttribute('aria-label')"), 'Supplier Management');
+    await tab.press('Tab');
+    assert.strictEqual(await tab.eval("document.activeElement.closest('.zone').dataset.id + ' ' + location.hash"), `${AREA} #${AREA}`);
+  });
+
+  await t.test('the next visit remembers the choice of words over the picture', async () => {
+    await tab.eval("document.querySelector('.views [data-view=words]').click()");
+    await tab.go(url('index.html'));
+    assert.strictEqual(await tab.eval("document.querySelector('main').dataset.view"), 'words');
+  });
 });
 
 test('on a very large window, the whole product still shows each area closed, with its people and outside systems', async () => {
@@ -140,7 +192,7 @@ test('a narrow window has the front page in words alone, whose five stops each s
     const drawn = (s) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility()).length;
     return [drawn('.stage,.views'), drawn('.in-areas'), drawn('.in-tasks'), drawn('.in-summaries'), drawn('.in-links:not(:empty)')];
   })()`;
-  const box = await tab.eval("(() => { const r = document.getElementById('feat.supplier.approve').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()");
+  const box = await tab.eval("(() => { const r = document.getElementById('feat.supplier.approve').getBoundingClientRect(); return r.top >= document.querySelector('.dial').getBoundingClientRect().bottom && r.bottom <= innerHeight; })()");
   assert.strictEqual(box, true);
   const stops = [];
   for (const n of [1, 2, 3, 4, 5]) stops.push(await tab.eval(`document.querySelector('.stops [data-detail="${n}"]').click(), ${shown}`));
@@ -176,7 +228,7 @@ test('from the home page search box, quick find shows the best matches, Enter op
   ]);
 });
 
-test('a reader picks the part of a page that is wrong, writes what is wrong, and copies a report that names its records, the release, the commit, the build date, the copy, and the setup with its read date; when the browser blocks copying, the report is left selected', async () => {
+test('a reader reports a problem with a part of a page', async (t) => {
   const tab = await browser.open(url('tasks/feat.order.submit.html'));
   assert.deepStrictEqual(await tab.eval(`[...document.querySelectorAll('.report option')].map(${text})`), [
     'The whole page', 'Before this', 'How it goes', 'Rules this task follows', 'Messages you may see',
@@ -193,22 +245,26 @@ test('a reader picks the part of a page that is wrong, writes what is wrong, and
     'Record ids: rule.supplier.active rule.order.approval-threshold',
     'Release: 1.0',
     `Source commit: ${built.base}`,
-    `Built: ${new Date().toISOString().slice(0, 10)}`,
+    `Built: ${built.date}`,
     'Copy: reader',
     'Setup: Northwind Council',
     'Settings read on: 2026-11-30',
   ].join('\n');
 
-  await browser.grant(['clipboardReadWrite', 'clipboardSanitizedWrite']);
-  await tab.eval("document.querySelector('.report button').click()");
-  // The Windows clipboard turns each line end into \r\n.
-  const copied = await tab.waitFor("document.querySelector('.report [role=status]').textContent === 'Copied.' && navigator.clipboard.readText()");
-  assert.strictEqual(copied.replace(/\r\n/g, '\n'), report);
+  await t.test('the copied report names the part\'s records, the release, the commit, the build date, the copy, and the setup with its read date', async () => {
+    await browser.grant(['clipboardReadWrite', 'clipboardSanitizedWrite']);
+    await tab.eval("document.querySelector('.report button').click()");
+    // The Windows clipboard turns each line end into \r\n.
+    const copied = await tab.waitFor("document.querySelector('.report [role=status]').textContent === 'Copied.' && navigator.clipboard.readText()");
+    assert.strictEqual(copied.replace(/\r\n/g, '\n'), report);
+  });
 
-  await browser.permit('clipboard-write', 'denied');
-  await tab.eval("document.querySelector('.report .words').focus(); document.querySelector('.report button').click()");
-  const blocked = 'Your browser blocked copying, so the report is selected. Press Ctrl+C to copy it.';
-  assert.deepStrictEqual(await tab.waitFor(`document.querySelector('.report [role=status]').textContent === ${JSON.stringify(blocked)} && (({ value, selectionStart, selectionEnd }) => [document.querySelector('.report [role=status]').textContent, document.activeElement.className, value.slice(selectionStart, selectionEnd)])(document.querySelector('.report .text'))`), [blocked, 'text', report]);
+  await t.test('when the browser blocks copying, the report is left selected', async () => {
+    await browser.permit('clipboard-write', 'denied');
+    await tab.eval("document.querySelector('.report .words').focus(); document.querySelector('.report button').click()");
+    const blocked = 'Your browser blocked copying, so the report is selected. Press Ctrl+C to copy it.';
+    assert.deepStrictEqual(await tab.waitFor(`document.querySelector('.report [role=status]').textContent === ${JSON.stringify(blocked)} && (({ value, selectionStart, selectionEnd }) => [document.querySelector('.report [role=status]').textContent, document.activeElement.className, value.slice(selectionStart, selectionEnd)])(document.querySelector('.report .text'))`), [blocked, 'text', report]);
+  });
 });
 
 test('on a task with settings, each answer fades the steps it rules out and drops the tags it settles, a question an answer rules out greys out with its reason unless its tags still show, and a full answer swaps in the drawing of the one route left', async () => {
@@ -265,12 +321,7 @@ test('on a task with settings, each answer fades the steps it rules out and drop
 });
 
 test('in a workflow in stages, an answer swaps a stage\'s drawing for its route\'s, and a click on that stage in the overview scrolls to the route\'s drawing, clear of the masthead', async () => {
-  const dir = copy();
-  write(dir, `.feature-map/workflows/${clarify.id}.json`, { schema_version: SCHEMA_VERSION, ...clarify, diagram: { ...clarify.diagram, stages: STAGES[clarify.id] } });
-  edit(dir, '.feature-map/features/feat.supplier.register.json', (f) => void (f.workflows = [clarify.id]));
-  const r = fmap(dir, 'manual');
-  assert.strictEqual(r.code, 0, r.out);
-  const tab = await browser.open(pathToFileURL(path.join(dir, '.feature-map/manual/tasks/feat.supplier.register.html')).href);
+  const tab = await browser.open(url('tasks/feat.supplier.register.html', stagedRoot));
   const stage = `${clarify.id}.stage-answer`;
   await tab.eval("document.querySelector('.questions [data-setting=\"guidance-approval\"] input[value=\"not-required\"]').click()");
   await tab.eval(`document.querySelector('figure.diagram:not(.route) a[href="#${stage}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))`);
@@ -280,6 +331,13 @@ test('in a workflow in stages, an answer swaps a stage\'s drawing for its route\
     const top = shown.getBoundingClientRect().top;
     return { drawing: shown.dataset.route ? 'route ' + shown.dataset.route : 'full', scrolled: scrollY > 0, clear: top >= document.querySelector('.masthead').getBoundingClientRect().bottom && top < innerHeight };
   })()`), { drawing: 'route 2', scrolled: true, clear: true });
+});
+
+test('a task that a setting turns off fades its whole drawing once an answer rules the task out', async () => {
+  const tab = await browser.open(url('tasks/feat.order.submit.html', stagedRoot));
+  const faded = "getComputedStyle(document.querySelector('figure.diagram:not(.route)>svg')).opacity < 1";
+  const answer = (value) => tab.eval(`document.querySelector('.questions input[value="${value}"]').click(), ${faded}`);
+  assert.deepStrictEqual([await answer('on'), await answer('off')], [false, true]);
 });
 
 test('in a state machine, an answer fades a status or an arrow only once it rules out every step that status or arrow gathers, and fades an arrow once it fades the status the arrow leaves', async () => {
@@ -317,7 +375,7 @@ test('a timeline wider than a narrow window opens scrolled to the day its days c
   }
 });
 
-test('a flowchart wider than the text column widens up to the window, one wider still opens scrolled with its start in view, and narrow flowcharts and timelines keep the column width', async () => {
+test('a flowchart wider than the text column widens up to the window, one wider still opens scrolled with its start in view, and narrow flowcharts and timelines keep the column width, all in the font their boxes are sized for', async () => {
   const seen = (starts) => `(() => {
     const column = document.querySelector('main.column').getBoundingClientRect().width;
     const starts = ${JSON.stringify(starts)};
@@ -331,14 +389,16 @@ test('a flowchart wider than the text column widens up to the window, one wider 
           frame: box.width === column ? 'column' : box.width === drawing ? 'drawing' : box.width === innerWidth - 48 ? 'window' : box.width,
           inWindow: box.left >= 0 && box.right <= document.documentElement.clientWidth,
           scrolls: f.scrollWidth > f.clientWidth,
+          font: getComputedStyle(f.querySelector('svg text')).fontFamily,
           ...(start ? { startInView: start.left >= box.left && start.right <= box.right } : {}),
         };
       }),
     };
   })()`;
   const fixtureStart = JSON.parse(fs.readFileSync(path.join(built.dir, '.feature-map/workflows/flow.order.submit.json'), 'utf8')).entry_steps[0];
-  const flowchart = (frame, scrolls) => ({ frame, inWindow: true, scrolls, startInView: true });
-  const timeline = (scrolls) => ({ frame: 'column', inWindow: true, scrolls });
+  const font = '"Segoe UI", system-ui, -apple-system, sans-serif';
+  const flowchart = (frame, scrolls) => ({ font, frame, inWindow: true, scrolls, startInView: true });
+  const timeline = (scrolls) => ({ font, frame: 'column', inWindow: true, scrolls });
   for (const [width, page, starts, figures] of [
     [1280, 'tasks/feat.order.submit', [fixtureStart], [flowchart('drawing', false)]],
     [1280, 'tasks/feat.order.expire-stale', [wideFlowchart.entry_steps[0], narrowFlowchart.entry_steps[0]], [flowchart('window', true), flowchart('column', false)]],

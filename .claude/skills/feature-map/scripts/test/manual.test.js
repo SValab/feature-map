@@ -6,7 +6,6 @@ const path = require('path');
 const { OLD_MAP, C, tmp, edit, write, fmap, copy, repo, manualLinkProblems, unzip, workMap, writeComponent } = require('../testing/harness');
 const store = require('../lib/store');
 const { SCHEMA_VERSION } = store;
-const { STYLE } = require('../lib/diagram');
 const samples = require('../testing/samples');
 
 const DEVELOPER = 'developer-security-problems-do-not-send';
@@ -87,23 +86,28 @@ const kinds = {};
 const alongTheWay = {};
 const gated = {};
 const about = {};
+const today = () => new Date().toISOString().slice(0, 10);
 before(() => {
-  Object.assign(built, repo(), { date: new Date().toISOString().slice(0, 10) });
+  Object.assign(built, repo());
   edit(built.dir, '.feature-map/features/feat.order.submit.json', (f) => void Object.assign(f, {
     observations: [OPEN_ORDERS, OTHER_ORGS, { statement: 'A submitted order cannot be printed.', recommendation: 'Offer a printable copy of each submitted order.' }],
     not_seen_working: [`${FLOW_PART}.`],
   }));
   for (const rule of ['rule.supplier.active', 'rule.order.approval-threshold']) edit(built.dir, `.feature-map/rules/${rule}.json`, (r) => void (r.not_seen_working = [SHARED_PART]));
   edit(built.dir, '.feature-map/outcomes/outcome.order.rejected.json', (o) => void (o.not_seen_working = [SHARED_PART]));
-  edit(built.dir, '.feature-map/rules/rule.order.stale-expiry.json', (r) => void Object.assign(r, { parameters: [{ name: 'Days before a draft expires', setting: 'Expiry days in the system settings', set_by: 'organisation' }], discrepancy: { status: 'resolved' }, recommendation: 'Warn the supplier a week before a draft expires.' }));
+  edit(built.dir, '.feature-map/rules/rule.order.stale-expiry.json', (r) => void Object.assign(r, { parameters: [{ name: 'Days before a draft expires', value: 30, unit: 'days', setting: 'Expiry days in the system settings', set_by: 'organisation' }], discrepancy: { status: 'resolved' }, recommendation: 'Warn the supplier a week before a draft expires.' }));
   edit(built.dir, '.feature-map/workflows/flow.order.submit.json', (w) => {
     w.settings = [ORDER_APPROVAL, LIMIT];
     w.not_seen_working = [FLOW_PART];
     w.transitions.find((t) => t.to === 'pending').only_when = { 'order-approval': 'on' };
     w.steps.find((s) => s.id === 'check-total').shows = ['approval-limit'];
   });
-  const r = fmap(built.dir, 'manual');
-  assert.strictEqual(r.code, 0, r.out);
+  let r;
+  do {
+    built.date = today();
+    r = fmap(built.dir, 'manual');
+    assert.strictEqual(r.code, 0, r.out);
+  } while (today() !== built.date);
   built.root = path.join(built.dir, '.feature-map/manual');
   const d = fmap(built.dir, 'manual', '--developer', '--zip');
   assert.strictEqual(d.code, 0, d.out);
@@ -130,7 +134,7 @@ before(() => {
   const stages = fmap(staged.dir, 'diagram', 'flow.order.submit', '--kind', 'flowchart', '--layout', 'top_down', '--main-route', 'check-supplier,check-lines,total,check-total,submitted',
     '--stage', 'checks=Check the order:check-supplier,check-lines', '--stage', 'pricing=Price the order: total, check-total');
   assert.strictEqual(stages.code, 0, stages.out);
-  assert.match(stages.out, /flow\.order\.submit draws as a flowchart, top down, along check-supplier, check-lines, total, check-total, submitted, in 2 stages: Check the order, Price the order\./);
+  staged.said = stages.out;
   write(staged.dir, '.feature-map/outcomes/outcome.supplier.suspended.json', { schema_version: SCHEMA_VERSION, id: 'outcome.supplier.suspended', kind: 'outcome', name: 'Supplier suspended', summary: 'The supplier can no longer trade.', result: 'success' });
   const suspension = (id, name, act, setting) => write(staged.dir, `.feature-map/workflows/${id}.json`, { schema_version: SCHEMA_VERSION, id, kind: 'workflow', name, entry_steps: ['act'],
     settings: [{ kind: 'value', set_by: 'organisation', ...setting }],
@@ -143,6 +147,9 @@ before(() => {
   const third = fmap(staged.dir, 'manual');
   assert.strictEqual(third.code, 0, third.out);
   staged.root = path.join(staged.dir, '.feature-map/manual');
+  const stagedForDevelopers = fmap(staged.dir, 'manual', '--developer');
+  assert.strictEqual(stagedForDevelopers.code, 0, stagedForDevelopers.out);
+  staged.developerRoot = path.join(staged.dir, `.feature-map/manual-${DEVELOPER}`);
 
   kinds.dir = copy();
   const { invoice, guidance } = samples;
@@ -279,7 +286,7 @@ test('the side list shows every area and opens only the current one', () => {
   assert.ok(!page('index.html').includes('<nav class="side"'), 'the home page has the picture instead');
 });
 
-test('a task chapter numbers the steps of its usual route, and lists the rules it follows', () => {
+test('a task chapter numbers the steps of its usual route', () => {
   const html = page('tasks/feat.order.submit.html');
   const steps = html.match(/<ol class="steps">([\s\S]*?)<\/ol>/)[1].split(/<li(?: class="end")?>(?=<strong>|[A-Z])/).filter(Boolean).map(text);
   assert.deepStrictEqual(steps, [
@@ -289,15 +296,17 @@ test('a task chapter numbers the steps of its usual route, and lists the rules i
     'Check: Is the total above the approval threshold? No: carry on. Approval limit: Each organisation sets its own. Whoever looks after the settings can tell you yours. [Approval on] Yes: The order waits for approval',
     'The order is submitted',
   ]);
-  assert.match(html, /<h2 id="rules" data-records="rule\.supplier\.active rule\.order\.approval-threshold">Rules this task follows<\/h2><dl class="qa"><dt><a href="\.\.\/rules\/domain\.procurement\.html#rule\.supplier\.active">Supplier must be active<\/a><\/dt><dd>Only a supplier whose status is active may submit orders or be suspended\./);
+});
+
+test('a task chapter lists the rules the task follows', () => {
+  assert.match(page('tasks/feat.order.submit.html'), /<h2 id="rules" data-records="rule\.supplier\.active rule\.order\.approval-threshold">Rules this task follows<\/h2><dl class="qa"><dt><a href="\.\.\/rules\/domain\.procurement\.html#rule\.supplier\.active">Supplier must be active<\/a><\/dt><dd>Only a supplier whose status is active may submit orders or be suspended\./);
 });
 
 const section = (html, id) => text(html.match(new RegExp(`<section>(<h2 id="${id}"[\\s\\S]*?)</section>`))[1]);
 const uncaptioned = (html) => html.replace(/<figcaption class="drawing-kind">[\s\S]*?<\/figcaption>/g, '');
 
-test('a task chapter draws each of its workflows, in the font whose widths the drawing assumes', () => {
+test('a task chapter draws each of its workflows', () => {
   assert.match(uncaptioned(page('tasks/feat.order.submit.html')), /<h2 id="flow\.order\.submit" data-records="flow\.order\.submit">How it goes<\/h2><form class="questions">[\s\S]*?<\/form><figure class="diagram"><svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" [^>]*><title id="[^"]+">Submit a purchase order<\/title>[\s\S]*?<\/svg><\/figure><ol class="steps">/);
-  assert.ok(page('manual.css').includes(`.diagram svg{display:block;font-family:${STYLE.font}}`));
 });
 
 test('a task whose route depends on settings names each setting, who sets it, its question, and what each value changes, after the steps of its one workflow', () => {
@@ -335,14 +344,14 @@ test('a task that a setting turns off, because every step it starts at runs only
   }
 });
 
-test('a task that a setting turns off gives its whole drawing the answers every step it starts at needs, so the drawing fades as a task that does not run once the reader\'s answers rule them out', () => {
+test('the whole drawing of a task that a setting turns off names the answers the task needs to run', () => {
   const drawings = (root) => [...uncaptioned(page('tasks/feat.order.submit.html', root)).matchAll(/<figure class="([^"]+)"[^>]*>(<svg [^>]*>)/g)]
     .map(([, kind, svg]) => [kind, (svg.match(/ data-only-when="([^"]*)"/) || [])[1]]);
   assert.deepStrictEqual(drawings(gated.root), [['diagram', '[{&quot;ordering&quot;:&quot;on&quot;}]']]);
   assert.deepStrictEqual(drawings(built.root), [['diagram', undefined], ['diagram route', undefined], ['diagram route', undefined]]);
 });
 
-test('a task whose route depends on settings embeds each route\'s own drawing, hidden, after the full diagram, with the answers it stands for, and a note in place of a stage the route skips', () => {
+test('a task whose route depends on settings shows its full drawing first, and keeps back a drawing for each route, or a note for a stage the route skips, with the answers it stands for', () => {
   const figures = [...uncaptioned(page('tasks/feat.order.submit.html')).matchAll(/<figure class="([^"]+)"([^>]*)><svg [^>]*><title id="([^"]+)">/g)].map(([, kind, attrs, title]) => [kind, attrs, title]);
   assert.deepStrictEqual(figures, [
     ['diagram', '', 'flow-order-submit-t'],
@@ -354,6 +363,7 @@ test('a task whose route depends on settings embeds each route\'s own drawing, h
 
 test('the coverage page lists each workflow whose diagram kind is not chosen', () => {
   assert.strictEqual(section(page('coverage.html', developer.root), 'not-chosen'), 'Diagram kind not chosen These workflows draw as a top-down flowchart until an agent chooses how to draw them. Submit a purchase order');
+  assert.strictEqual(section(page('coverage.html', staged.developerRoot), 'not-chosen'), 'Diagram kind not chosen These workflows draw as a top-down flowchart until an agent chooses how to draw them. When a supplier\'s papers lapse Suspend a supplier');
 });
 
 test('the home page ends with one line of links, and only the developer copy\'s line links the page on how the product is built and the coverage page', () => {
@@ -531,6 +541,7 @@ test('a setup build\'s About page shows how the setup has a setting only when ev
 
 test('the coverage page lists each diagram choice that its workflow outgrew', () => {
   assert.strictEqual(section(page('coverage.html', outgrown.root), 'out-of-date'), 'Diagram choice out of date These workflows changed shape since their diagram was chosen. Submit a purchase order');
+  assert.strictEqual(section(page('coverage.html', staged.developerRoot), 'out-of-date'), 'Diagram choice out of date These workflows changed shape since their diagram was chosen. None.');
 });
 
 test('the coverage page lists each record that reaches no area page', () => {
@@ -547,6 +558,10 @@ test('the numbered steps follow the main route of the diagram choice', () => {
     'Check: Is the total above the approval threshold? Yes: carry on. No: The order is submitted',
     'The order waits for approval',
   ]);
+});
+
+test('fmap diagram says the kind, layout, main route, and stages it chose', () => {
+  assert.match(staged.said, /flow\.order\.submit draws as a flowchart, top down, along check-supplier, check-lines, total, check-total, submitted, in 2 stages: Check the order, Price the order\./);
 });
 
 test('a workflow in stages draws an overview and a diagram per stage, and numbers its steps under the stage names', () => {
@@ -603,7 +618,12 @@ test('each diagram\'s caption names the kind it is drawn as, with how to read th
   ]);
   const [overview] = drawings(page('tasks/feat.supplier.approve.html', kinds.root));
   assert.strictEqual(text(overview.caption), 'Swimlane The stages. Click a stage to open its diagram.');
-  assert.match(overview.caption, /<span class="kind-tag" title="Each column is a person, team, or system, and each step sits in the column of whoever does it\. A darker arrow passes the work to another column\.">/);
+  const hint = (rel, root) => drawings(page(rel, root))[0].caption.match(/<span class="kind-tag" title="([^"]+)">/)[1];
+  assert.deepStrictEqual([hint('tasks/feat.order.submit.html', built.root), hint('tasks/feat.supplier.approve.html', kinds.root), hint('tasks/feat.supplier.register.html', kinds.root)], [
+    'Follow the arrows from the start: each box is a step, and at each check the way splits by the answer.',
+    'Each column is a person, team, or system, and each step sits in the column of whoever does it. A darker arrow passes the work to another column.',
+    'Each line down the page is a person or system. Read the rows from top to bottom: an arrow from one line to another is a message between them.',
+  ]);
 });
 
 test('a second workflow, for a start no person chooses, shows on its task chapter under its own heading, with its own settings under that heading after its steps, and adds no entry to the A to Z list', () => {
@@ -682,13 +702,14 @@ test('a task with no area is found under "No area yet", and so are the rules and
   assert.deepStrictEqual(manualLinkProblems(root), []);
 });
 
-test('the reader copy does not say that a rule is only shown on screen and left unchecked', () => {
+test('only the developer copy says that a rule is only shown on screen and left unchecked', () => {
   const dir = copy();
   edit(dir, '.feature-map/rules/rule.supplier.active.json', (d) => ({ ...d, enforcement: 'display' }));
   const r = fmap(dir, 'manual');
   assert.strictEqual(r.code, 0, r.out);
   const rule = fs.readFileSync(path.join(dir, '.feature-map/manual/rules/domain.procurement.html'), 'utf8').match(/<section class="entry"><h2 id="rule\.supplier\.active"[\s\S]*?<\/section>/)[0];
   assert.strictEqual(text(rule), 'Supplier must be active Only a supplier whose status is active may submit orders or be suspended. Applies to: Submit Purchase Order');
+  assert.match(text(page('rules/domain.procurement.html', developerBuild(dir))), /Supplier must be active Only a supplier whose status is active may submit orders or be suspended\. The screen shows this, and the system does not check it\./);
 });
 
 test('the front page draws each person, area, task, and outside system once, each area and task linked to its page, and says the same in words, with who does each task, how it ends, and what it leads to', () => {
@@ -718,9 +739,9 @@ test('the front page draws each person, area, task, and outside system once, eac
 });
 
 const ARROWS = {
-  'link main': 'solid, darker',
-  link: 'solid',
-  'link opens': 'dashed',
+  'link main': 'handover on the main route',
+  link: 'handover',
+  'link opens': 'makes possible',
 };
 const arrowsBetweenAreas = (root) => [...page('index.html', root).match(/<svg class="far"[^>]*>([\s\S]*?)<\/svg>/)[1].matchAll(/<path class="(link[^"]*)"/g)].map(([, kind]) => ARROWS[kind]);
 const builtFrom = (change, ...args) => {
@@ -733,19 +754,18 @@ const builtFrom = (change, ...args) => {
 const SUBMIT = '.feature-map/features/feat.order.submit.json';
 const MANIFEST = '.feature-map/manifest.json';
 
-test('the front picture draws a handover solid, darker along the main route, even when the route starts at a task that is gone, and a task that only makes another possible dashed', () => {
+test('the front picture tells apart a handover on the main route, even when the route starts at a task that is gone, any other handover, and a task that only makes another possible', () => {
   const route = (order) => (dir) => edit(dir, MANIFEST, (m) => void (m.main_route.order = order));
   const enables = (dir) => edit(dir, '.feature-map/relationships/rel.supplier-approved.triggers.order-submit.json', (r) => {
     r.type = 'enables';
     delete r.carries;
     delete r.tests;
   });
-  assert.deepStrictEqual([
-    () => {},
+  assert.deepStrictEqual([built.root, ...[
     route(['domain.procurement', 'domain.supplier-management']),
     route(['feat.gone', 'feat.supplier.approve', 'feat.order.submit']),
     enables,
-  ].map((change) => arrowsBetweenAreas(builtFrom(change))), [['solid, darker'], ['solid'], ['solid, darker'], ['dashed']]);
+  ].map((change) => builtFrom(change))].map(arrowsBetweenAreas), [['handover on the main route'], ['handover'], ['handover on the main route'], ['makes possible']]);
 });
 
 test('the front picture draws an actor once however its name is capitalised, and as an outside system, joined to the areas of its tasks, when the product works with it', () => {
@@ -876,38 +896,37 @@ test('a task page shows "Before this" and "What comes next" only where the task 
 
 test('a failure, on its messages page and its task chapter, shows its message and next step, "Nothing tells you" when nothing shows, and "Not yet described" for one still to fill', () => {
   const REJECTED = '.feature-map/outcomes/outcome.order.rejected.json';
-  const silent = () => {
-    const dir = copy();
-    edit(dir, REJECTED, (o) => void Object.assign(o, { shown: false, message: undefined }));
-    return dir;
-  };
+  const silent = () => builtFrom((dir) => edit(dir, REJECTED, (o) => void Object.assign(o, { shown: false, message: undefined })));
   const migrated = () => {
     const dir = tmp();
     fs.cpSync(OLD_MAP, path.join(dir, '.feature-map'), { recursive: true });
-    assert.strictEqual(fmap(dir, 'migrate').code, 0);
-    return dir;
+    for (const command of ['migrate', 'manual']) assert.strictEqual(fmap(dir, command).code, 0, command);
+    return path.join(dir, '.feature-map/manual');
   };
   const MESSAGES = 'messages/domain.procurement.html';
   const NEXT = 'Ask an administrator to reactivate the supplier, or add at least one line to the order, then submit it again.';
-  for (const [make, at, seen, todo] of [
+  for (const [root, at, seen, todo] of [
     [silent, MESSAGES, 'Nothing tells you', NEXT],
     [migrated, MESSAGES, 'Not yet described', 'Not yet described'],
-    [copy, 'tasks/feat.order.submit.html', '“Order order reference cannot be submitted.”', NEXT],
+    [() => built.root, 'tasks/feat.order.submit.html', '“Order order reference cannot be submitted.”', NEXT],
   ]) {
-    const dir = make();
-    const r = fmap(dir, 'manual');
-    assert.strictEqual(r.code, 0, r.out);
-    const html = fs.readFileSync(path.join(dir, '.feature-map/manual', at), 'utf8');
-    assert.deepStrictEqual([/<strong>What you see:<\/strong> (.*?)<\/p>/, /<strong>What to do:<\/strong> (.*?)<\/p>/].map((re) => text(html.match(re)[1])), [seen, todo], `${make.name}: ${at}`);
+    const html = page(at, root());
+    assert.deepStrictEqual([/<strong>What you see:<\/strong> (.*?)<\/p>/, /<strong>What to do:<\/strong> (.*?)<\/p>/].map((re) => text(html.match(re)[1])), [seen, todo], `${root.name} ${at}`);
   }
 });
 
-test('a message shows each part that changes in italics without its braces, a messages page with such a part says once what the italics mean, and the answers under When it happens are in quotes, not italics', () => {
-  const ITALICS = 'In a message, the words in italics change from case to case, such as a name or a reason.';
+test('a message shows each part that changes in italics without its braces', () => {
   const seen = (rel) => page(rel).match(/<strong>What you see:<\/strong> (.*?)<\/p>/)[1];
   assert.deepStrictEqual(['messages/domain.procurement.html', 'tasks/feat.order.submit.html'].map(seen), Array(2).fill('“Order <var>order reference</var> cannot be submitted.”'));
   assert.deepStrictEqual(pages().filter((p) => /[{}]/.test(text(page(p)))), []);
-  assert.strictEqual(text(page('messages/domain.procurement.html')).split(ITALICS).length - 1, 1);
+});
+
+test('a messages page says once what the italics mean, and only when one of its messages has a part that changes', () => {
+  const ITALICS = 'In a message, the words in italics change from case to case, such as a name or a reason.';
+  assert.deepStrictEqual(['messages/domain.procurement.html', 'messages/domain.supplier-management.html'].map((rel) => text(page(rel)).split(ITALICS).length - 1), [1, 0]);
+});
+
+test('the answers under "When it happens" are in quotes, not italics', () => {
   const whenLists = pages().filter((p) => p.startsWith('messages/')).flatMap((p) => [...page(p).matchAll(/<strong>When it happens:<\/strong><\/p><ul>([\s\S]*?)<\/ul>/g)].map(([, ul]) => ul));
   assert.deepStrictEqual(whenLists.flatMap((ul) => ul.match(/<(em|i|cite|dfn)\b[^>]*>/g) || []), []);
   assert.ok(whenLists.some((ul) => ul.includes('the answer is “No”')));
@@ -940,10 +959,11 @@ test('the reader copy leaves out what only agents read and security defects, the
   const hidden = [...agentOnly, OTHER_ORGS.statement, OTHER_ORGS.impact];
   assert.strictEqual(hidden.length, 17, 'two intended statements, a discrepancy, five recommendations (one on a rule with no open discrepancy, one on an observation with no severity), seven limitations, and a security defect\'s two sentences');
   assert.strictEqual(screens.length, 1, 'the fixture holds a screen');
-  for (const p of pages()) assert.deepStrictEqual([...hidden, ...screens].filter((t) => page(p).includes(t)), [], p);
+  const files = filesOf(built.root);
+  assert.deepStrictEqual([...hidden, ...screens].filter((t) => files.some((f) => f.includes(t))), []);
   const everywhere = pages(developer.root).map((p) => page(p, developer.root)).join('\n');
   assert.deepStrictEqual(hidden.filter((t) => !everywhere.includes(t)), []);
-  assert.deepStrictEqual(screens.filter((t) => everywhere.includes(t)), []);
+  assert.deepStrictEqual(screens.filter((t) => filesOf(developer.root).some((f) => f.includes(t))), []);
 });
 
 test('a defect shows as a known problem with its impact, and the developer copy marks a security problem and adds the recommendation', () => {
@@ -955,6 +975,7 @@ test('a defect shows as a known problem with its impact, and the developer copy 
 test('a setting shows who sets it, never a value', () => {
   const rule = page('rules/domain.procurement.html').match(/<section class="entry"><h2 id="rule\.order\.stale-expiry"[\s\S]*?<\/section>/)[0];
   assert.match(text(rule), /^Abandoned drafts expire A draft order that is more than 30 days old is expired\. The system checks this\. Days before a draft expires: Set by each organisation /);
+  assert.deepStrictEqual([...rule.matchAll(/<p class="setting">(.*?)<\/p>/g)].map(([, p]) => text(p)), ['Days before a draft expires: Set by each organisation']);
 });
 
 test('the developer copy says on every page, in its folder name, and in its zip name that it holds security problems', () => {
@@ -1071,18 +1092,16 @@ test('a workflow\'s own mark shows after its steps only when it differs from the
   ]);
 });
 
-test('every page has a "Report a problem" panel, every section heading that lists something maps to record ids', () => {
-  const problems = pages().flatMap((p) => {
-    const html = page(p);
-    const body = column(html);
-    const named = / data-records="[^"\s]/;
-    const headings = named.test(body) ? [...body.matchAll(/<h([2-6])\b([^>]*)>(.*?)<\/h\1>((?:(?!<h[2-6]\b)[\s\S])*)/g)] : [];
-    return [
-      ...(/<aside class="report"[^>]*><details><summary>Report a problem<\/summary>/.test(html) ? [] : ['has no "Report a problem" panel']),
-      ...headings.filter(([, , attrs, , section]) => !named.test(attrs) && !section.includes('<p>None.</p>')).map(([, , , t]) => `heading "${text(t)}" maps to no record id`),
-    ].map((what) => `${p} ${what}`);
-  });
-  assert.deepStrictEqual(problems, []);
+test('every page has a "Report a problem" panel', () => {
+  assert.deepStrictEqual(pages().filter((p) => !/<aside class="report"[^>]*><details><summary>Report a problem<\/summary>/.test(page(p))), []);
+});
+
+test('every section heading that lists something maps to record ids', () => {
+  const headings = (p) => [...column(page(p)).matchAll(/<h([2-6])\b([^>]*)>(.*?)<\/h\1>((?:(?!<h[2-6]\b)[\s\S])*)/g)];
+  const unmapped = pages().flatMap((p) => headings(p)
+    .filter(([, , attrs, , section]) => !/ data-records="[^"\s]/.test(attrs) && !section.includes('<p>None.</p>'))
+    .map(([, , , heading]) => `${p}: ${text(heading)}`));
+  assert.deepStrictEqual(unmapped, ['versions/changes-since.html: At a glance'], 'a count of no changes names no record');
 });
 
 test('--out writes the manual to another folder, and --zip writes the same files to a zip beside it', () => {

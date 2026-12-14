@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { APP, read, write, edit, fmap, git, repo, F, R, THRESHOLD, FIVE_THOUSAND, openSync, classify, syncAndCommit, twoReleaseLines, writeComponent } = require('../testing/harness');
+const { APP, read, write, edit, fmap, git, repo, committedRepo, F, R, THRESHOLD, FIVE_THOUSAND, openSync, classify, syncAndCommit, twoReleaseLines, writeComponent } = require('../testing/harness');
 const { SCHEMA_VERSION } = require('../lib/store');
 
 const DRAFT = '.feature-map/drafts/draft.next.json';
@@ -58,9 +58,8 @@ test('a release lands only on the synced commit, and freezes the draft with the 
   assert.deepStrictEqual([draft.starting_release, draft.entries, draft.corrections, 'baseline' in draft], ['release.1.0', [], [], true]);
 });
 
-test('without a label, release suggests the branch name when it matches the release-branch pattern, else a tag at the synced commit', () => {
-  const r = repo();
-  r.commit('map');
+test('without a label, release suggests the name of a branch that matches the pattern for release lines, else a tag at the synced commit', () => {
+  const r = committedRepo();
   const source = read(r.dir, '.feature-map/manifest.json').sync.last_synchronized_commit;
   const cases = [
     ['a branch on the default pattern', () => git(r.dir, 'checkout', '-q', '-b', 'release/2.1'), 'release/2.1'],
@@ -83,8 +82,7 @@ test('without a label, release suggests the branch name when it matches the rele
 });
 
 test('the draft lists behaviour changes only, keeps corrections apart, and drops a change undone since the release', () => {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   const active = read(r.dir, R + ACTIVE + '.json').statement;
   const procurement = read(r.dir, '.feature-map/domains/domain.procurement.json').summary;
   const handover = (id, from, to, carries, summary) => {
@@ -122,8 +120,7 @@ test('the draft lists behaviour changes only, keeps corrections apart, and drops
 });
 
 test('the draft lists a handover whose words for what it passes on changed, unless the text it starts from was stored without them', () => {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   const APPROVED = 'rel.supplier-approved.triggers.order-submit';
   const reword = (carries) => [`.feature-map/relationships/${APPROVED}.json`, (d) => void (d.carries = carries)];
   const release = (label, storedBeforeHandoversKeptIt) => {
@@ -142,8 +139,7 @@ test('the draft lists a handover whose words for what it passes on changed, unle
 });
 
 test('a record added since the release stays in the draft as new at the next sync', () => {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   const cancel = 'rule.order.cancel-window';
   const window = 'A supplier may cancel an order within one day of submitting it.';
   openSync(r);
@@ -157,8 +153,7 @@ test('a record added since the release stays in the draft as new at the next syn
 });
 
 test('sync finish refuses while a draft entry has no note, or a note written for an earlier version of it', () => {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   openSync(r, [restate(FIVE_THOUSAND)]);
   classify(r, THRESHOLD, 'rule_changed');
   const missing = fmap(r.dir, 'sync', 'finish');

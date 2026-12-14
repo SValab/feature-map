@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { tmp, read, write, edit, fmap, validates, git, copy, repo, actionRepo, E, R, PROVES, THRESHOLD, FIVE_THOUSAND, THRESHOLD_FIX, syncAndCommit, released } = require('../testing/harness');
+const { tmp, read, write, edit, fmap, validates, git, copy, committedRepo, actionRepo, E, R, PROVES, THRESHOLD, FIVE_THOUSAND, THRESHOLD_FIX, syncAndCommit, released } = require('../testing/harness');
 const { KINDS } = require('../lib/store');
 
 const SOURCE = 'ev.order-service.submit';
@@ -157,7 +157,7 @@ test('compact removes the committed files of removed evidence, unless kept evide
   assert.deepStrictEqual(rows.map(([name, file]) => [name, exists(dir, `${ARTIFACTS}${file}`)]), rows.map(([name, , kept]) => [name, kept]));
 });
 
-test('compact removes complete tasks of earlier runs, and keeps the tasks the map still reads', () => {
+test('compact removes complete exploration tasks of earlier runs, and keeps those the map still reads', () => {
   const { dir } = compacted();
   const { tasks } = history();
   const rows = [
@@ -206,8 +206,7 @@ test('compact run again on its committed result removes what the first run still
 });
 
 function baselineAfterRevision() {
-  const r = repo();
-  r.commit('map');
+  const r = committedRepo();
   syncAndCommit(r, [], []);
   const [rev] = revisions(r.dir);
   edit(r.dir, DRAFT, (d) => void (d.baseline.commit = read(r.dir, `${H}${rev}.json`).target_commit));
@@ -278,28 +277,23 @@ test('compact --dry-run prints what compact would remove and keep, without the c
 });
 
 test('compact refuses while a revision is open, a task is in progress, the map has errors, or no Git commit holds the map', () => {
-  const committed = () => {
-    const r = repo();
-    r.commit('map');
-    return r;
-  };
   const rows = [
     ['an open revision', () => {
-      const r = committed();
+      const r = committedRepo();
       fs.writeFileSync(path.join(r.dir, 'src/change.js'), 'module.exports = 1;\n');
       r.commit('a change');
       assert.strictEqual(fmap(r.dir, 'sync').code, 0);
       return r.dir;
     }, (dir) => `Revision ${read(dir, '.feature-map/manifest.json').sync.open_revision} is open. Finish the sync with "fmap sync complete", then run fmap compact again.`],
     ['a task in progress', () => {
-      const { dir } = committed();
+      const { dir } = committedRepo();
       fmap(dir, 'explore', 'start', '--runtime', 'none: test fixture');
       fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'trace', '--objective', 'Trace submit', '--importance', '5');
       assert.strictEqual(fmap(dir, 'task', 'next').code, 0);
       return dir;
     }, (dir) => `${stems(dir, T).find((id) => read(dir, `${T}${id}.json`).state === 'scoped')} is scoped. Finish it with "fmap task done", or release it with "fmap task set <id> --state queued", then run fmap compact again.`],
     ['a validation error', () => {
-      const { dir } = committed();
+      const { dir } = committedRepo();
       edit(dir, `${E}${SOURCE}.json`, (d) => void (d.supersedes = 'ev.missing'));
       return dir;
     }, () => 'The map has 1 validation error(s). Run "fmap validate" and fix them first.'],

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { SCHEMA_VERSION } = require('../lib/store');
-const { OLD_MAP, tmp, read, edit, fmap, git, repo } = require('../testing/harness');
+const { OLD_MAP, tmp, read, edit, fmap, passes, validates, git, repo } = require('../testing/harness');
 
 function oldMap() {
   const dir = tmp();
@@ -22,21 +22,25 @@ function oldRepoWithTrackedView() {
 
 const records = (dir) => fs.readdirSync(path.join(dir, '.feature-map'), { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => read(dir, path.join('.feature-map', f)));
 
-test('migrate drops review, sets every schema version, keeps the built folders out of Git, and removes the old views', () => {
-  const { dir } = oldRepoWithTrackedView();
-  fs.writeFileSync(path.join(dir, '.feature-map/views/overview.md'), '# Overview, rebuilt since the commit\n');
-  fs.writeFileSync(path.join(dir, '.feature-map/views/.fingerprint'), 'untracked\n');
-  const r = fmap(dir, 'migrate');
-  assert.strictEqual(r.code, 0, r.out);
+test('migrate drops review from every record and sets its schema version, and the map is valid', () => {
+  const dir = oldMap();
+  passes(dir, 'migrate');
   const all = records(dir);
   assert.deepStrictEqual(all.filter((d) => 'review' in d || d.schema_version !== SCHEMA_VERSION), []);
   assert.strictEqual(all.length, 38, 'the manifest, every record, four fill tasks, a check of the rule with exceptions, and the draft');
+  validates(dir);
+});
+
+test('migrate keeps the built folders out of Git, and removes the old views, tracked or not', () => {
+  const { dir } = oldRepoWithTrackedView();
+  fs.writeFileSync(path.join(dir, '.feature-map/views/overview.md'), '# Overview, rebuilt since the commit\n');
+  fs.writeFileSync(path.join(dir, '.feature-map/views/.fingerprint'), 'untracked\n');
+  const r = passes(dir, 'migrate');
   assert.deepStrictEqual(fs.readFileSync(path.join(dir, '.feature-map/.gitignore'), 'utf8').split('\n'), ['manual/', '*-manual-*.zip', 'manual-*/', '']);
   assert.match(r.out, /Removed \.feature-map\/views\/, which fmap no longer builds\. "fmap coverage" prints the coverage report\./);
   assert.strictEqual(git(dir, 'ls-files', '.feature-map/views'), '');
   assert.ok(!fs.existsSync(path.join(dir, '.feature-map/views')), 'the views are gone from disk');
-  const v = fmap(dir, 'validate');
-  assert.strictEqual(v.code, 0, v.out);
+  validates(dir);
 });
 
 const fillTasks = (dir) => records(dir).filter((d) => d.kind === 'exploration-task' && d.work === 'fill');
@@ -148,26 +152,35 @@ test('migrate captures the draft baseline of a map migrated without one, and cha
   }]);
 });
 
-test('every command but migrate refuses an older map and names fmap migrate; every command refuses a newer map and leaves it as it is; migrate keeps a newer record at its version', () => {
-  const toNewer = (d) => void (d.schema_version = SCHEMA_VERSION.replace(/\d+$/, (minor) => Number(minor) + 8));
-  const MANIFEST = '.feature-map/manifest.json';
-  const newer = repo();
-  edit(newer.dir, MANIFEST, toNewer);
-  newer.commit('map at a version whose text sorts before this skill\'s but whose number is higher');
-  const RULE = '.feature-map/rules/rule.order.stale-expiry.json';
-  const oneNewerRecord = repo();
-  edit(oneNewerRecord.dir, RULE, toNewer);
-  const COMMANDS = [['validate'], ['status'], ['coverage'], ['task', 'list']];
-  for (const [dir, commands, code, out] of [
-    [oldMap(), COMMANDS, 1, /This map is at schema 0\.1\. Run "fmap migrate"/],
-    [newer.dir, [['migrate'], ...COMMANDS], 1, /This map is newer than this skill\. Update the skill\./],
-    [oneNewerRecord.dir, [['migrate']], 0, /Commit the map\./],
-  ]) {
-    for (const args of commands) {
-      const r = fmap(dir, ...args);
-      assert.deepStrictEqual([r.code, out.test(r.out)], [code, true], `fmap ${args.join(' ')}: ${r.out}`);
-    }
+const COMMANDS = [['validate'], ['status'], ['coverage'], ['task', 'list'], ['find', 'order'], ['set', 'rule.supplier.active', 'statement', 'A supplier must be active.']];
+const refuse = (dir, commands, message) => {
+  for (const args of commands) {
+    const r = fmap(dir, ...args);
+    assert.deepStrictEqual([r.code, message.test(r.out)], [1, true], `fmap ${args.join(' ')}: ${r.out}`);
   }
-  assert.strictEqual(git(newer.dir, 'status', '--porcelain'), '');
-  assert.strictEqual(read(oneNewerRecord.dir, RULE).schema_version, read(newer.dir, MANIFEST).schema_version);
+};
+const toNewer = (d) => void (d.schema_version = SCHEMA_VERSION.replace(/\d+$/, (minor) => Number(minor) + 8));
+
+test('every command but migrate refuses an older map, and names fmap migrate', () => {
+  const dir = oldMap();
+  const before = records(dir);
+  refuse(dir, COMMANDS, /This map is at schema 0\.1\. Run "fmap migrate"/);
+  assert.deepStrictEqual(records(dir), before, 'the map is left as it is');
+});
+
+test('every command, migrate too, refuses a newer map and leaves it as it is', () => {
+  const { dir, commit } = repo();
+  edit(dir, '.feature-map/manifest.json', toNewer);
+  commit('map at a version whose text sorts before this skill\'s but whose number is higher');
+  refuse(dir, [['migrate'], ...COMMANDS], /This map is newer than this skill\. Update the skill\./);
+  assert.strictEqual(git(dir, 'status', '--porcelain'), '');
+});
+
+test('migrate keeps a newer record at its version', () => {
+  const { dir } = repo();
+  const RULE = '.feature-map/rules/rule.order.stale-expiry.json';
+  edit(dir, RULE, toNewer);
+  const newer = read(dir, RULE);
+  assert.match(passes(dir, 'migrate').out, /Commit the map\./);
+  assert.deepStrictEqual(read(dir, RULE), newer);
 });

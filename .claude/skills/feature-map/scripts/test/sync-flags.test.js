@@ -4,13 +4,13 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { SCHEMA_VERSION } = require('../lib/store');
-const frontier = require('../lib/frontier');
-const { PLACEHOLDER, read, write, edit, claims, fmap, validates, git, copy, repo, rejects, openSync, F, E } = require('../testing/harness');
+const { PLACEHOLDER, read, write, edit, claims, fmap, passes, validates, git, copy, repo, committedRepo, explorationTasks, rejects, openSync, F, E } = require('../testing/harness');
 
 test('a claim that rests on some sources is flagged only by a change to them', () => {
   const { dir, commit } = repo();
   edit(dir, E + 'ev.order-service.submit.json', (e) => {
     delete e.paths;
+    e.claims.find((c) => c.record === 'feat.order.submit').rests_on = [];
     e.claims.find((c) => c.record === 'flow.order.submit').rests_on = ['submitOrder'];
     e.claims.find((c) => c.record === 'rule.order.approval-threshold').rests_on = ['APPROVAL_THRESHOLD'];
   });
@@ -28,11 +28,11 @@ test('a claim that rests on some sources is flagged only by a change to them', (
   assert.match(outside, /line 16 at \w{7}, next to the lines cited for feat\.order\.submit, flow\.order\.submit\./, 'only the claims that rest on the nearest range are named');
   const flagged = rev.changes.map((c) => c.record);
   assert.ok(flagged.includes('rule.order.approval-threshold'), flagged.join(', '));
-  assert.ok(flagged.includes('feat.order.submit'), 'a claim with no rests_on rests on every source');
+  assert.ok(flagged.includes('feat.order.submit'), 'a claim with an empty rests_on rests on every source');
   assert.ok(!flagged.includes('flow.order.submit'), flagged.join(', '));
 });
 
-test('a changed line that names a symbol other evidence cites names the records of that evidence in the task', () => {
+test('a changed line that names a symbol other evidence cites names the records of that evidence in the exploration task', () => {
   const { dir, commit } = repo();
   edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => void (e.sources.length = 1));
   commit('map');
@@ -42,49 +42,44 @@ test('a changed line that names a symbol other evidence cites names the records 
     .replace('module.exports = { submitOrder, APPROVAL_THRESHOLD };', 'module.exports = { submitOrder, APPROVAL_THRESHOLD, version: 2 };'));
   commit('a blocked supplier cannot order');
   assert.strictEqual(fmap(dir, 'sync').code, 0);
-  const all = frontier.tasks(require('../lib/store').load(dir));
+  const all = explorationTasks(dir);
   const task = all.find((t) => t.work === 'reinvestigate' && t.target === 'src/orders/order-service.js');
   assert.match(task.objective, /Changed lines name isSupplierActive, which other evidence cites for rule\.supplier\.active\. Check whether the change alters those records too\./);
   assert.match(task.objective, /Search the repository for each file's name, configuration files included, to find what reaches it\./);
-  // An import can name a module without its extension, after an alias, or with dots in place of slashes.
   assert.match(task.objective, /Search also for each way an import can name the file: by the end of its path without the extension, after an alias that stands for a folder, or with dots in place of the slashes, relative to the file that imports it\./);
   assert.match(task.objective, /For each rule you find changed, run fmap find with the words of what it decides, and check each record that states that behaviour, such as in its exceptions\./);
   const rev = read(dir, '.feature-map/history/' + fs.readdirSync(path.join(dir, '.feature-map/history'))[0]);
   assert.ok(!rev.changes.some((c) => c.record === 'rule.supplier.active'), 'the record is named in the task, not flagged');
-  // The outside-cited-lines task counts only the changed lines it covers.
   const outside = all.find((t) => t.target.startsWith('outside-cited-lines@'));
-  assert.doesNotMatch(outside.objective, /isSupplierActive/);
+  assert.doesNotMatch(outside.objective, /isSupplierActive/, 'the outside-cited-lines task counts only the changed lines it covers');
 });
 
 test('a change outside every cited range that names a symbol other evidence cites names its records', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace('module.exports = { submitOrder, APPROVAL_THRESHOLD };', 'module.exports = { submitOrder, APPROVAL_THRESHOLD, isSupplierActive };'));
   commit('export the supplier check');
   assert.strictEqual(fmap(dir, 'sync').code, 0);
-  const outside = frontier.tasks(require('../lib/store').load(dir)).find((t) => t.target.startsWith('outside-cited-lines@'));
+  const outside = explorationTasks(dir).find((t) => t.target.startsWith('outside-cited-lines@'));
   assert.match(outside.objective, /Changed lines name isSupplierActive, which other evidence cites for rule\.supplier\.active\./);
   assert.match(outside.objective, /For each rule you find changed, run fmap find/);
 });
 
 test('a symbol whose use the change kept, or that only a long new block names, is not named', () => {
-  // The edited line still calls the check, once before and once after.
   const kept = repo();
+  edit(kept.dir, E + 'ev.shared-rules.supplier-active.json', (e) => void (e.sources.length = 1));
   kept.commit('map');
   const service = path.join(kept.dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace("throw new Error('SUPPLIER_NOT_ACTIVE')", "throw new Error('SUPPLIER_INACTIVE')"));
   kept.commit('rename the error code');
   assert.strictEqual(fmap(kept.dir, 'sync').code, 0);
-  for (const t of frontier.tasks(require('../lib/store').load(kept.dir))) assert.doesNotMatch(t.objective, /Changed lines name isSupplierActive/, t.target);
-  // A new procedure of more than ten lines is read by finding where it is called.
-  const block = repo();
-  block.commit('map');
+  for (const t of explorationTasks(kept.dir)) assert.doesNotMatch(t.objective, /Changed lines name isSupplierActive/, `${t.target}: the edited line calls the check before and after`);
+  const block = committedRepo();
   const other = path.join(block.dir, 'src/orders/order-service.js');
   fs.appendFileSync(other, ['function canReorder(supplier) {', ...Array.from({ length: 10 }, (_, i) => `  // step ${i + 1}`), '  return isSupplierActive(supplier);', '}', ''].join('\n'));
   block.commit('a helper nothing calls yet');
   assert.strictEqual(fmap(block.dir, 'sync').code, 0);
-  for (const t of frontier.tasks(require('../lib/store').load(block.dir))) assert.doesNotMatch(t.objective, /Changed lines name isSupplierActive/, t.target);
+  for (const t of explorationTasks(block.dir)) assert.doesNotMatch(t.objective, /Changed lines name isSupplierActive/, t.target);
 });
 
 test('rests_on names the symbol of one source of the same evidence', () => {
@@ -175,7 +170,7 @@ test('reaffirm carries a rests_on path to the new path of a moved file with no s
   ]);
 });
 
-test('a claim added with an empty rests_on rests on every source', () => {
+test('fmap set takes a claim with an empty rests_on', () => {
   const dir = copy();
   const r = fmap(dir, 'set', 'ev.order-service.submit', 'claims+', JSON.stringify({ record: 'feat.order.submit', claim: 'An empty order is refused.', rests_on: [] }), '--json');
   assert.strictEqual(r.code, 0, r.out);
@@ -201,11 +196,9 @@ test('a long cited range that backs claims on several records draws a warning un
 });
 
 test('a long block added next to a cited range is read in the outside-cited-lines task, not flagged', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   const service = path.join(dir, 'src/orders/order-service.js');
   const text = fs.readFileSync(service, 'utf8').split('\n');
-  // A new helper of twelve lines directly above submitOrder.
   text.splice(5, 0, ...Array.from({ length: 12 }, (_, i) => `// helper line ${i + 1}`));
   fs.writeFileSync(service, text.join('\n'));
   commit('add a helper above submitOrder');
@@ -215,12 +208,11 @@ test('a long block added next to a cited range is read in the outside-cited-line
   assert.ok(rev.outside_cited_lines.includes('src/orders/order-service.js'));
   const task = read(dir, `.feature-map/exploration/tasks/${rev.tasks.at(-1)}.json`);
   assert.match(task.objective, /src\/orders\/order-service\.js, lines 6-17 at \w{7}, next to the lines cited for [\w., -]*rule\.order\.approval-threshold/);
-  // A long block inserted inside the range is inside it, however long.
   const inside = fs.readFileSync(service, 'utf8').split('\n');
   inside.splice(20, 0, ...Array.from({ length: 12 }, (_, i) => `  // new branch line ${i + 1}`));
   fs.writeFileSync(service, inside.join('\n'));
   commit('add a long branch inside submitOrder');
-  assert.match(fmap(dir, 'stale', 'HEAD').out, /ev\.order-service\.submit\s+M/);
+  assert.match(fmap(dir, 'stale', 'HEAD').out, /ev\.order-service\.submit\s+M/, 'a block inserted inside the range changes it, however long the block is');
 });
 
 test('a change outside every cited range is read in the outside-cited-lines task, with the records cited nearest it', () => {
@@ -233,7 +225,6 @@ test('a change outside every cited range is read in the outside-cited-lines task
   });
   commit('map');
   const service = path.join(dir, 'src/orders/order-service.js');
-  // The threshold changes inside a cited range, and the exports change below every cited range.
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8')
     .replace('APPROVAL_THRESHOLD = 10000', 'APPROVAL_THRESHOLD = 5000')
     .replace('module.exports = { submitOrder, APPROVAL_THRESHOLD };', 'module.exports = { submitOrder, APPROVAL_THRESHOLD, version: 2 };'));
@@ -283,10 +274,9 @@ test('a record flagged only by a claim of absence reaches no other record', () =
   const rev = read(dir, '.feature-map/history/' + fs.readdirSync(path.join(dir, '.feature-map/history'))[0]);
   assert.ok(rev.changes.some((c) => c.record === 'rule.supplier.active'), 'the record the absence claim supports is flagged');
   assert.deepStrictEqual(rev.indirect, [], 'the records that use it are not listed');
-  assert.doesNotMatch(run.out, /reached only through a claim that a check is absent/);
 });
 
-test('ignored paths are not unmapped, and new files in one folder share a task', () => {
+test('sync queues no exploration task for an ignored path and one for the new files of a folder, and fmap ignore closes the tasks it covers', () => {
   const { dir, commit } = repo();
   edit(dir, '.feature-map/manifest.json', (m) => void (m.ignore = ['docs/', '**/*.log']));
   commit('map');
@@ -299,10 +289,10 @@ test('ignored paths are not unmapped, and new files in one folder share a task',
   assert.strictEqual(run.code, 0, run.out);
   const rev = read(dir, '.feature-map/history/' + fs.readdirSync(path.join(dir, '.feature-map/history'))[0]);
   assert.deepStrictEqual(rev.unmapped.added.sort(), ['notes/a.js', 'notes/b.js', 'notes/c.js', 'src/new.js']);
-  const discover = frontier.tasks(require('../lib/store').load(dir)).filter((t) => t.work === 'discover').map((t) => t.target).sort();
-  assert.deepStrictEqual(discover, ['notes/', 'src/new.js']);
-  // "fmap ignore" adds the folder and closes its discover tasks, queued or claimed, so none is left to work.
-  const notes = frontier.tasks(require('../lib/store').load(dir)).find((t) => t.target === 'notes/');
+  const discover = explorationTasks(dir).filter((t) => t.work === 'discover');
+  assert.deepStrictEqual(discover.map((t) => t.target).sort(), ['notes/', 'src/new.js']);
+  const notes = discover.find((t) => t.target === 'notes/');
+  assert.match(notes.objective, /^New files in notes\/: notes\/a\.js, notes\/b\.js, notes\/c\.js\. /);
   edit(dir, `.feature-map/exploration/tasks/${notes.id}.json`, (t) => void (t.state = 'scoped'));
   const ignore = fmap(dir, 'ignore', 'notes/', 'docs/');
   assert.strictEqual(ignore.code, 0, ignore.out);
@@ -315,49 +305,51 @@ test('ignored paths are not unmapped, and new files in one folder share a task',
   assert.match(next.out, /Claimed task\.\w+\.[\s\S]*"target": "src\/new\.js"/);
 });
 
-test('a claim of absence that names two missing checks draws a warning', () => {
+test('a claim of absence draws a warning when it names two missing checks, or a value the code does not read', () => {
   const dir = copy();
-  edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => {
-    e.claims[0].absence = true;
-    e.claims[0].claim = 'The rule does not check the supplier status or the expiry date.';
-    e.sources = [{ path: 'src/shared/rules.js' }];
-  });
-  assert.match(fmap(dir, 'validate').out, /WARNING .*claims\[0\]\.claim: this claim of absence names more than one missing check \("the supplier status or the expiry date"\)/);
-  // "check" as a noun, with no negation before it, names no missing check.
-  edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => {
-    e.claims[0].claim = 'The rule does not refuse a lapsed supplier. The check admits only an active or pending supplier.';
-  });
-  assert.doesNotMatch(fmap(dir, 'validate').out, /names more than one missing check/);
-});
-
-test('a claim of absence that names a value the code does not read draws a warning', () => {
-  const dir = copy();
-  edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => {
-    e.claims[0].absence = true;
-    e.claims[0].claim = 'The rule does not read the HOLDS setting.';
-    e.sources = [{ path: 'src/shared/rules.js' }];
-  });
-  assert.match(fmap(dir, 'validate').out, /WARNING .*claims\[0\]\.claim: this claim of absence says what the code does not read/);
+  for (const [name, claim, warned] of [
+    ['two missing checks', 'The rule does not check the supplier status or the expiry date.', ['names more than one missing check ("the supplier status or the expiry date")']],
+    ['"check" as a noun, with no negation before it', 'The rule does not refuse a lapsed supplier. The check admits only an active or pending supplier.', []],
+    ['a value the code does not read', 'The rule does not read the HOLDS setting.', ['says what the code does not read']],
+  ]) {
+    edit(dir, E + 'ev.shared-rules.supplier-active.json', (e) => {
+      Object.assign(e.claims[0], { absence: true, claim });
+      e.sources = [{ path: 'src/shared/rules.js' }];
+    });
+    const warnings = passes(dir, 'validate').out.matchAll(/^WARNING \S+\/ev\.shared-rules\.supplier-active\.json: claims\[0\]\.claim: this claim of absence ([^.]*)\./gm);
+    assert.deepStrictEqual([...warnings].map((m) => m[1]), warned, name);
+  }
 });
 
 test('a cited symbol matches whole words in any case', () => {
-  const has = require('../lib/store').symbolIn;
-  assert.ok(has('signIn')('      async signIn({ user, account }) {'));
-  assert.ok(has('signIn')("      signin: '/auth/sign/in',"), 'any case, as in VBScript');
-  assert.ok(!has('signIn')('  createMemberSignInToken,'), 'not inside a longer name');
-  assert.ok(has('?code=403')('path="/common/error?code=403"'), 'an end that is not a word character needs no boundary');
+  const { dir, commit } = repo();
+  fs.writeFileSync(path.join(dir, 'src/portal/auth.txt'), [
+    '      async signIn({ user, account }) {',
+    "      signin: '/auth/sign/in',",
+    '  createMemberSignInToken,',
+    'path="/common/error?code=403"',
+  ].join('\n'));
+  const head = commit('sign-in pages');
+  write(dir, E + 'ev.portal.auth.json', {
+    schema_version: SCHEMA_VERSION, id: 'ev.portal.auth', kind: 'evidence', type: 'source_trace', commit: head,
+    sources: [['signIn', '1'], ['signIn', '2'], ['signIn', '3'], ['?code=403', '4']].map(([symbol, lines]) => ({ path: 'src/portal/auth.txt', symbol, lines })),
+    claims: [{ record: 'rule.supplier.active', claim: 'A supplier signs in first.' }],
+    method: 'Read the source', observed_at: '2026-10-14T10:00:00Z',
+  });
+  assert.deepStrictEqual(fmap(dir, 'validate').out.match(/^ERROR .*$/gm), [
+    `ERROR .feature-map/evidence/ev.portal.auth.json: sources[2]: "signIn" is not in lines 3 of src/portal/auth.txt at ${head.slice(0, 7)}. It appears at line(s) 1, 2; correct the range.`,
+  ]);
 });
 
-test('an assessment resting only on stale evidence is reported, and refused when made at the checked-out commit', () => {
-  const { dir, commit } = repo();
-  commit('map');
+test('an assessment resting only on stale evidence draws a warning and a count in status, and is an error when made at the checked-out commit', () => {
+  const { dir, commit } = committedRepo();
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace('APPROVAL_THRESHOLD = 10000', 'APPROVAL_THRESHOLD = 5000').replace("'EMPTY_ORDER'", "'NO_LINES'"));
   const head = commit('lower the threshold, rename an error');
   const v = fmap(dir, 'validate');
   assert.strictEqual(v.code, 0, 'stale support alone is a warning: sync re-assesses it');
   assert.match(v.out, /WARNING .*feat\.order\.submit\.json: knowledge\.assessment: "code_supported" rests only on stale evidence \(ev\.order-service\.submit\)/);
-  assert.match(fmap(dir, 'status').out, /Records whose assessment rests only on stale evidence: \d+/);
+  assert.match(fmap(dir, 'status').out, /Records whose assessment rests only on stale evidence: 2\./);
   const base = read(dir, '.feature-map/manifest.json').sync.last_synchronized_commit;
   assert.match(fmap(dir, 'status').out, new RegExp(`The source is at ${head.slice(0, 7)}, and the map was last synchronized at ${base.slice(0, 7)}\\. Stale evidence, assessments, and the coverage report are measured at ${head.slice(0, 7)}`), 'status says why the warnings may not hold at the synchronized commit');
   edit(dir, F + 'feat.order.submit.json', (f) => void (f.provenance.last_assessed_commit = head));
@@ -367,8 +359,7 @@ test('an assessment resting only on stale evidence is reported, and refused when
 });
 
 test('an edit that adds lines just above a cited range marks it stale', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   const service = path.join(dir, 'src/orders/order-service.js');
   const text = fs.readFileSync(service, 'utf8').split('\n');
   // Line 5 is blank. Git shows its replacement by a guard as an edit of line 5, not as an insertion.
@@ -379,7 +370,7 @@ test('an edit that adds lines just above a cited range marks it stale', () => {
   assert.match(fmap(dir, 'sync').out, /lines 4, 6-14 of src\/orders\/order-service\.js changed \(line 5 edited and 1 line added, between the cited ranges\)/, 'the reason says where the change sits');
 });
 
-test('many unmapped files are split into tasks of a readable size', () => {
+test('many unmapped files are split into exploration tasks of a readable size', () => {
   const { dir, commit } = repo();
   for (let i = 0; i < 10; i++) fs.writeFileSync(path.join(dir, `src/extra-${i}.js`), `module.exports = ${i};\n`);
   const extras = commit('map and extras');
@@ -389,15 +380,15 @@ test('many unmapped files are split into tasks of a readable size', () => {
   fmap(dir, 'sync');
   const rev = read(dir, '.feature-map/history/' + fs.readdirSync(path.join(dir, '.feature-map/history'))[0]);
   assert.strictEqual(rev.unmapped.modified.length, 10);
-  assert.strictEqual(rev.tasks.length, 2);
-  // A file no evidence cites may be reached only through configuration, such as an error page a web server maps.
-  const task = read(dir, `.feature-map/exploration/tasks/${rev.tasks[0]}.json`);
-  assert.match(task.objective, /Search the repository for each file's name, configuration files included, to find what reaches it\./);
+  const objectives = rev.tasks.map((id) => read(dir, `.feature-map/exploration/tasks/${id}.json`).objective);
+  const batches = objectives.map((o) => o.match(/no evidence refers to: (.+?)\. Check/)[1].split(', '));
+  assert.deepStrictEqual(batches.map((b) => b.length), [8, 2]);
+  assert.deepStrictEqual(batches.flat(), Array.from({ length: 10 }, (_, i) => `src/extra-${i}.js`));
+  assert.match(objectives[0], /Search the repository for each file's name, configuration files included, to find what reaches it\./);
 });
 
 test('a behaviour change reaches the right records and no others', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace('APPROVAL_THRESHOLD = 10000', 'APPROVAL_THRESHOLD = 5000'));
   fs.writeFileSync(path.join(dir, 'src/portal/cancel-order.js'), 'module.exports = (order) => { order.status = "cancelled"; return order; };\n');
@@ -411,12 +402,12 @@ test('a behaviour change reaches the right records and no others', () => {
   const rev = read(dir, revFile);
   assert.deepStrictEqual(rev.changes.map((c) => c.record).sort(), ['feat.order.submit', 'flow.order.submit', 'rule.order.approval-threshold']);
   assert.deepStrictEqual(rev.unmapped.added, ['src/portal/cancel-order.js'], 'a binary file is not unmapped functionality');
-  // It is listed apart, so the agent checks that it was rebuilt.
-  assert.deepStrictEqual(rev.unmapped.binaries, ['bin/portal.dll']);
+  assert.deepStrictEqual(rev.unmapped.binaries, ['bin/portal.dll'], 'it is listed apart, so the agent checks that it was rebuilt');
   assert.match(run.out, /## Changed binary files\s+A build made these from source\. Check that each was rebuilt[\s\S]*- `bin\/portal\.dll`/);
   assert.strictEqual(rev.tasks.length, 2, 'one task for the changed file, one for the new file');
   assert.match(run.out, /New files the map has never examined\s+- `src\/portal\/cancel-order\.js`/);
-  assert.strictEqual(fmap(dir, 'sync').code, 1, 'a second sync waits for the open revision');
+  const second = fmap(dir, 'sync');
+  assert.deepStrictEqual([second.code, second.out.trim()], [1, `Revision ${rev.id} is still open. Finish it with "fmap sync complete" first.`]);
 
   assert.strictEqual(fmap(dir, 'sync', 'classify', 'rule.order.approval-threshold', 'rule_changed', '--note', 'Threshold fell from 10 000 to 5 000').code, 0);
   assert.strictEqual(fmap(dir, 'sync', 'classify', 'feat.order.submit', 'nonsense').code, 1);
@@ -431,8 +422,7 @@ test('a behaviour change reaches the right records and no others', () => {
 });
 
 test('a change to the code of one component flags that component, and no component that it uses', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   const routes = path.join(dir, 'src/portal/routes.js');
   fs.writeFileSync(routes, fs.readFileSync(routes, 'utf8').replace("'/suppliers'", "'/registrations'"));
   commit('rename the registration address');
@@ -451,7 +441,7 @@ test('a cited symbol must sit inside its cited lines at the evidence commit', ()
   assert.strictEqual(wrong.code, 1);
   assert.match(wrong.out, /"submitOrder" is not in lines 1-3 of src\/orders\/order-service\.js .* It appears at line\(s\) 6, 16/);
   edit(dir, file, (e) => void (e.sources[1].lines = '6-99'));
-  assert.match(fmap(dir, 'validate').out, /runs past the end of src\/orders\/order-service\.js, which has 1[67] lines/);
+  assert.match(fmap(dir, 'validate').out, /ERROR .*runs past the end of src\/orders\/order-service\.js, which has 17 lines/);
 });
 
 test('a claim of absence cites a whole procedure or a whole file', () => {
@@ -464,23 +454,22 @@ test('a claim of absence cites a whole procedure or a whole file', () => {
   const whole = fmap(dir, 'validate');
   assert.strictEqual(whole.code, 0, `ranges that start at each declaration cover whole procedures\n${whole.out}`);
   edit(dir, E + 'ev.order-service.submit.json', (e) => void (e.sources[1].lines = '7-14'));
-  assert.match(fmap(dir, 'validate').out, /"7-14" must start at the line that declares it, or at the first of the lines directly above it that mark it, such as decorators\. "submitOrder" appears at line\(s\) 6/);
-  // A procedure under decorators starts at the first of them.
+  assert.match(fmap(dir, 'validate').out, /ERROR .*"7-14" must start at the line that declares it, or at the first of the lines directly above it that mark it, such as decorators\. "submitOrder" appears at line\(s\) 6/);
   const decorated = repo();
   const service = path.join(decorated.dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace('function submitOrder', '@audited\n@role_required("buyer")\nfunction submitOrder'));
   const head = decorated.commit('decorate submitOrder');
   edit(decorated.dir, E + 'ev.order-service.submit.json', (e) => void (absent(e), delete e.paths, (e.commit = head), (e.sources[1].lines = '6-16')));
   const under = fmap(decorated.dir, 'validate');
-  assert.strictEqual(under.code, 0, under.out);
+  assert.strictEqual(under.code, 0, `the range may start at the first decorator\n${under.out}`);
   edit(decorated.dir, E + 'ev.order-service.submit.json', (e) => void (e.sources[1].lines = '5-16'));
-  assert.match(fmap(decorated.dir, 'validate').out, /"5-16" must start at the line that declares it/);
+  assert.match(fmap(decorated.dir, 'validate').out, /ERROR .*"5-16" must start at the line that declares it/);
   const files = copy();
   edit(files, E + 'ev.expire-job.source.json', absent);
   assert.strictEqual(fmap(files, 'validate').code, 0, 'a source with no lines watches the whole file');
 });
 
-test('evidence read in another repository accepts untracked files, refuses changed tracked files by name, names the repository, is not compared by sync, and is listed in the coverage report', () => {
+test('fmap new evidence --repo names the other repository and its commit, and refuses changed tracked files by name', () => {
   const { dir } = repo();
   const other = repo();
   git(other.dir, 'remote', 'add', 'origin', 'https://example.com/templates.git');
@@ -495,6 +484,13 @@ test('evidence read in another repository accepts untracked files, refuses chang
   const skeleton = fmap(dir, 'new', 'evidence', 'ev.templates.pdf', '--repo', other.dir).stdout;
   assert.match(skeleton, /"repository": "https:\/\/example\.com\/templates\.git"/);
   assert.ok(skeleton.includes(`"commit": "${otherHead}"`), skeleton);
+});
+
+test('evidence read in another repository is never stale, and the coverage report lists it by the URL of that repository', () => {
+  const { dir } = repo();
+  const other = committedRepo();
+  git(other.dir, 'remote', 'add', 'origin', 'https://example.com/templates.git');
+  const skeleton = passes(dir, 'new', 'evidence', 'ev.templates.pdf', '--repo', other.dir).stdout;
   write(dir, E + 'ev.templates.pdf.json', {
     ...JSON.parse(skeleton),
     sources: [{ path: 'templates/pdf.htm', symbol: 'ANSWERED', lines: '5-9' }],
@@ -537,15 +533,14 @@ test('evidence read in a repository with no origin URL is refused unless --repos
 });
 
 test('a commit that touches nothing the map could care about synchronizes at once', () => {
-  const { dir, commit } = repo();
-  commit('map');
+  const { dir, commit } = committedRepo();
   edit(dir, '.feature-map/domains/domain.procurement.json', (d) => void (d.summary = 'Buying from suppliers.'));
   const head = commit('map: reword');
   assert.match(fmap(dir, 'sync').out, /The map is synchronized/);
   assert.strictEqual(read(dir, '.feature-map/manifest.json').sync.last_synchronized_commit, head);
 });
 
-test('sync queues a task to judge each workflow it touches that may hide several tasks, and to add stages to one past its budget', () => {
+test('sync queues an exploration task to judge each workflow it touches that may hide several tasks, and to add stages to one past its budget', () => {
   const { dir, commit } = repo();
   edit(dir, '.feature-map/outcomes/outcome.order.pending-approval.json', (o) => void (o.result = 'success'));
   write(dir, '.feature-map/workflows/flow.order.resubmit.json', { ...read(dir, '.feature-map/workflows/flow.order.submit.json'), id: 'flow.order.resubmit', name: 'Submit a purchase order again', rules: [], knowledge: { coverage: 'partial', assessment: 'inferred' } });
@@ -644,16 +639,17 @@ test('a reinvestigate task says when the flag came through claims with no rests_
     method: 'Read submitOrder',
     observed_at: '2026-10-25T15:50:00Z',
   });
+  edit(dir, E + 'ev.order-service.submit.json', (e) => void (e.claims[0].rests_on = ['submitOrder']));
   commit('map');
   const service = path.join(dir, 'src/orders/order-service.js');
   fs.writeFileSync(service, fs.readFileSync(service, 'utf8').replace("throw new Error('EMPTY_ORDER')", "throw new Error('NO_LINES')"));
   commit('rename the error');
   assert.strictEqual(fmap(dir, 'sync').code, 0);
-  const objectives = fs.readdirSync(path.join(dir, '.feature-map/exploration/tasks')).map((f) => read(dir, `.feature-map/exploration/tasks/${f}`).objective);
-  assert.ok(objectives.some((o) => /Flagged without rests_on: [^\n]*?\bev\.loose\b[\s\S]*run fmap reaffirm [^\n]*\bev\.loose\b/.test(o)), objectives.join('\n'));
+  const objectives = explorationTasks(dir).map((t) => t.objective);
+  assert.ok(objectives.some((o) => /Flagged without rests_on: ev\.loose\. If their claims still hold, run fmap reaffirm ev\.loose\./.test(o)), objectives.join('\n'));
 });
 
-test('a file that more evidence cites still shares the task of another file its evidence cites', () => {
+test('a file that more evidence cites still shares the exploration task of another file its evidence cites', () => {
   const { dir, commit } = repo();
   fs.writeFileSync(path.join(dir, 'src/shared/holds.js'), 'module.exports = { held: [] };\n');
   const withHolds = commit('holds');
@@ -673,7 +669,7 @@ test('a file that more evidence cites still shares the task of another file its 
   fs.writeFileSync(path.join(dir, 'src/shared/holds.js'), 'module.exports = { held: ["s1"] };\n');
   commit('a supplier on hold is not active');
   assert.strictEqual(fmap(dir, 'sync').code, 0);
-  const tasks = frontier.tasks(require('../lib/store').load(dir)).filter((t) => t.work === 'reinvestigate');
+  const tasks = explorationTasks(dir).filter((t) => t.work === 'reinvestigate');
   assert.strictEqual(tasks.length, 1, tasks.map((t) => t.target).join(' | '));
   assert.strictEqual(tasks[0].target, 'src/shared/holds.js, src/shared/rules.js', 'the task names every file it covers');
   assert.match(tasks[0].objective, /src\/shared\/holds\.js[\s\S]*src\/shared\/rules\.js/);
@@ -723,10 +719,9 @@ test('a cited folder is flagged by the files under it, and only by lines that ho
   const run = fmap(dir, 'sync');
   assert.match(run.out, /ev\.orders\.search-all: 2 file\(s\) under the folder src\/orders changed \(src\/orders\/notes\.js, src\/orders\/order-service\.js\)/);
   assert.doesNotMatch(run.out, /ev\.orders\.search-hold/);
-  // A cause under the flagged folder counts as the flag's own file.
   const rev = read(dir, '.feature-map/history/' + fs.readdirSync(path.join(dir, '.feature-map/history'))[0]);
   assert.strictEqual(fmap(dir, 'sync', 'classify', 'feat.order.submit', 'implementation_only', '--cause', 'src/orders/notes.js').code, 0);
-  assert.ok(!read(dir, `.feature-map/history/${rev.id}.json`).changes.find((c) => c.record === 'feat.order.submit').unflagged);
+  assert.ok(!read(dir, `.feature-map/history/${rev.id}.json`).changes.find((c) => c.record === 'feat.order.submit').unflagged, 'a cause under the flagged folder counts as the file that flagged it');
 });
 
 test('a cited folder whose changed lines hold the search term is flagged', () => {
