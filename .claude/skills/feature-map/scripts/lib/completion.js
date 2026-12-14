@@ -70,6 +70,7 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
   const reworded = judging.filter((r) => judged.get(r) && judged.get(r) !== wordsOf(map, r));
   const { paths, skipped, outside, partly } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
+  const unread = outside.filter((o) => !of(map, 'exploration-task').some((t) => t.target === o.path));
   const rules = rulesWithNoCondition(map, records);
   const unexplained = closing ? [] : arr(feature.entry_points).filter((e) => e.type === 'api' && !e.called_by).map((e) => e.id);
   const problems = [
@@ -82,6 +83,11 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
       ...left.slice(0, SHOWN).map((p) => `- ${p.path}:${p.line}  ${cut(p.text)}${p.lapsed ? ` (${p.lapsed})` : ''}`),
       ...(left.length > SHOWN ? [`and ${left.length - SHOWN} more.`] : []),
       `Give each an entry in the paths of the evidence that cites it, with fmap set <evidence id> paths+ '<entry>' --json: the record that describes the path and what it means, the open task that will describe it, or why it is technical. fmap paths ${id} lists every line, and fmap paths ${id} --json prints entries to complete.`,
+    ],
+    unread.length && [
+      `${plural(unread.length, 'cited file')} ${unread.length === 1 ? 'holds' : 'hold'} more decisions than the evidence reaches, and no task targets ${unread.length === 1 ? 'it' : 'them'}:`,
+      ...unread.map((o) => `- ${leftOut(o)}`),
+      `Cite each part that this feature passes through. For the rest, run fmap task add --target <the file's path> --work discover --objective "<what is left to read>", and name what is left out in the limitations of ${id}.`,
     ],
     !paths.length && !noPaths && [
       'The cited code holds no line that decides anything, so there is no path to account for.',

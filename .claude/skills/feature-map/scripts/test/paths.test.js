@@ -892,7 +892,7 @@ test('reaffirm carries each entry of paths to where its line moved, and leaves o
   assert.deepStrictEqual(read(dir, `${E}ev.order-service.submit.at-${last}.json`).paths, [{ ...moved, line: 8, task: 'task.gone' }], '--drop takes out the entries of the records it names');
 });
 
-test('lines cited outside any procedure say how many more decisions the file holds there: in fmap paths, when the trace is done, and in the coverage report', () => {
+test('lines cited outside any procedure say how many more decisions the file holds there, and the trace is not done until a task targets that file', () => {
   const { dir, commit } = repo();
   fs.writeFileSync(path.join(dir, 'src/page.asp'), source('<%', 'If a Then b', 'If c Then d', 'If e Then f', 'Sub g()', '  If h Then i', 'End Sub', '%>'));
   commit('a page');
@@ -908,8 +908,20 @@ test('lines cited outside any procedure say how many more decisions the file hol
   cite('2');
   assert.deepStrictEqual(Object.keys(JSON.parse(fmap(dir, 'paths', 'feat.order.submit', '--json').stdout)), []);
   assert.match(fmap(dir, 'coverage').out, new RegExp(`^- Submit Purchase Order \\(\`feat.order.submit\`\\): ${more('2 more decisions sit')}$`, 'm'));
-  const done = fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test').out;
-  assert.deepStrictEqual(done.split('\n').filter((l) => l.includes('page.asp: ')), [`WARNING ${more('2 more decisions sit')}`]);
+  const done = () => fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test').out;
+  const queue = (target) => assert.strictEqual(fmap(dir, 'task', 'add', '--target', target, '--work', 'discover', '--objective', 'Read the rest').code, 0);
+  queue('src/page.asp#g');
+  assert.deepStrictEqual(done().trim().split('\n'), [
+    `${id} traces feat.order.submit, and is not finished.`,
+    '',
+    '1 cited file holds more decisions than the evidence reaches, and no task targets it:',
+    `- ${more('2 more decisions sit')}`,
+    "Cite each part that this feature passes through. For the rest, run fmap task add --target <the file's path> --work discover --objective \"<what is left to read>\", and name what is left out in the limitations of feat.order.submit.",
+  ]);
+  queue('src/page.asp');
+  const finished = done();
+  assert.match(finished, new RegExp(`${id} is complete`));
+  assert.deepStrictEqual(finished.split('\n').filter((l) => l.includes('page.asp: ')), [`WARNING ${more('2 more decisions sit')}`]);
 });
 
 test('code in a language the scanner reads in part says so, in fmap paths, when the trace is done, and in the coverage report, and a rule may rest on it', () => {

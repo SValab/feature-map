@@ -65,6 +65,7 @@ When you set or raise an assessment, set `provenance.last_assessed_commit` to th
 These limits apply to what evidence proves:
 
 - One passing test or one observed run supports the branch it exercised. State in the claim which branch that was.
+- Saved data does not prove that the work finished, because a later step can fail after the save. After each run, compare what every call returned, or what the screen showed, with the outcome that the run should reach. Then read what the product logged during the run. When you cannot read its log, say so in the evidence record's `limitations`. When the log holds an error that no record explains, trace the error before you write the claim, and describe it in `observed`.
 - Calling one of the product's functions from a script is `runtime_execution` of that function only. Say so in `runtime.environment`. That evidence supports the rule or workflow the function implements. It can raise that rule or workflow to `runtime_verified` for the branch it ran, from any earlier assessment. A feature reached through a page or an API stays at `code_supported` until that entry point has been exercised.
 - A stakeholder confirmation supports what is intended, or how something is classified. It says nothing about what the software does. Its claims take the aspect `intended` or `classification`.
 
