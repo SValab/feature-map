@@ -36,6 +36,6 @@ Judge the feature, each workflow, and each rule. Report one line for each:
 | `wrong` | The code contradicts the words. Give the case, the line, and the corrected words. |
 | `doubtful` | The code alone cannot settle whether the record is true. Say what would. |
 
-Then list each path that changes what a person sees or what is saved, and that no record describes. Include each path that `fmap paths` marks as technical when it is not.
+Then list each path that changes what a person sees or what is saved, and that no record describes. A record named beside a line describes it only when the words of that record say what happens there, so open the record and compare. Include each path that `fmap paths` marks as technical when it is not.
 
 Done when the feature, each workflow, and each rule has a verdict that gives the case you tried and the line that settles it, and your list of undescribed paths is complete. "Looks right" is not a verdict.

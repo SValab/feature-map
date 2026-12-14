@@ -151,7 +151,9 @@ const USAGE = `Usage: node fmap.js <command> [--root <dir>] [--source <repo>]
                                                   while a gap the task covers remains, other than a warning, and while
                                                   the paths of live evidence name the task for a line.
                                                   Refuses a trace task until evidence was saved since it was claimed,
-                                                  fmap paths finds nothing unaccounted for, each rule cites its
+                                                  fmap paths finds nothing unaccounted for, the records hold a
+                                                  sentence for every two paths that name them, other tasks hold
+                                                  no more than half of the paths, each rule cites its
                                                   condition, each api entry point has called_by, and each record has
                                                   a verdict, or --no-second-reader says why there is none.
                                                   --no-paths says why the cited code decides nothing

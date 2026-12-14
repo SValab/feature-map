@@ -4,6 +4,7 @@ const { Stop, arr, dataOf, kindOf, live, of, restsOn } = require('./store');
 const { stableHash } = require('./hash');
 const { liveEvidence, resolve } = require('./graph');
 const { cited, decidingLine, inPart, leftOut, readInPart, recordsOf, survey, traces, unchecked } = require('./paths');
+const { tooThin, mostlyLeft } = require('./described');
 const { plural, cut } = require('./prose');
 
 const SHOWN = 40;
@@ -71,6 +72,8 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
   const { paths, skipped, outside, partly } = survey(map, records);
   const left = paths.filter((p) => !p.entry);
   const unread = outside.filter((o) => !of(map, 'exploration-task').some((t) => t.target === o.path));
+  const thin = tooThin(map, records, paths);
+  const deferred = mostlyLeft(paths);
   const rules = rulesWithNoCondition(map, records);
   const unexplained = closing ? [] : arr(feature.entry_points).filter((e) => e.type === 'api' && !e.called_by).map((e) => e.id);
   const problems = [
@@ -88,6 +91,16 @@ function refuseUntraced(map, task, { closing = false, unseconded, noPaths } = {}
       `${plural(unread.length, 'cited file')} ${unread.length === 1 ? 'holds' : 'hold'} more decisions than the evidence reaches, and no task targets ${unread.length === 1 ? 'it' : 'them'}:`,
       ...unread.map((o) => `- ${leftOut(o)}`),
       `Cite each part that this feature passes through. For the rest, run fmap task add --target <the file's path> --work discover --objective "<what is left to read>", and name what is left out in the limitations of ${id}.`,
+    ],
+    thin && [
+      `The records of ${id} hold ${plural(thin.sentences, 'sentence')} for ${plural(thin.paths, 'path')}, too few to say what each path does:`,
+      ...thin.records.map((r) => `- ${r.id}: ${plural(r.paths, 'path')}, ${plural(r.sentences, 'sentence')}`),
+      'The manual never shows the means of an entry, so a reader learns only what the record says. Write what happens on each path into the record its entry names, or into a rule or outcome of its own, and name that one.',
+    ],
+    deferred && [
+      `Other tasks hold ${deferred.paths} of the ${plural(deferred.total, 'path')}, so most of ${id} is not traced:`,
+      ...deferred.tasks.map((t) => `- ${t.id}: ${plural(t.paths, 'path')}`),
+      'Follow those paths now, write what each does into a record, and name that record in the entry. Leave to other tasks only the smaller part that this one will not follow.',
     ],
     !paths.length && !noPaths && [
       'The cited code holds no line that decides anything, so there is no path to account for.',

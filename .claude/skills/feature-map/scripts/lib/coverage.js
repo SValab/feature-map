@@ -6,8 +6,9 @@ const { liveEvidence } = require('./graph');
 const frontier = require('./frontier');
 const sync = require('./sync');
 const { trust, TRUST } = require('./action');
-const { surveyFeatures, leftOut } = require('./paths');
-const { andList } = require('./prose');
+const { surveyFeatures, recordsOf, leftOut } = require('./paths');
+const { tooThin, mostlyLeft } = require('./described');
+const { andList, plural } = require('./prose');
 
 const CLASSIFYING = ['domain', 'capability', 'module'];
 const SEVERITY = ['critical', 'high', 'medium', 'low'];
@@ -54,6 +55,14 @@ function unaccounted(cx) {
   const endings = [...new Set(surveys.flatMap((s) => s.partly.map((f) => path.extname(f.path) || path.basename(f.path))))].sort();
   return [
     ...lines.map(([id, n, m]) => `${cx.label(id)}: ${n} of ${m} paths in the cited code are not accounted for.`),
+    ...surveys.flatMap(({ feature, paths }) => {
+      const thin = tooThin(cx.map, recordsOf(cx.map, feature), paths);
+      const deferred = mostlyLeft(paths);
+      return [
+        ...(thin ? [`${cx.label(feature)}: its records hold ${plural(thin.sentences, 'sentence')} for ${plural(thin.paths, 'path')}, too few to say what each path does.`] : []),
+        ...(deferred ? [`${cx.label(feature)}: other tasks hold ${deferred.paths} of its ${plural(deferred.total, 'path')}, so most of it is not traced.`] : []),
+      ];
+    }),
     ...surveys.flatMap((s) => s.outside.map((o) => `${cx.label(s.feature)}: ${leftOut(o)}`)),
     ...(endings.length ? [`Files ending in ${andList(endings)}: fmap finds only some of their decisions, so paths can be missing from this list.`] : []),
     ...new Set(surveys.flatMap((s) => s.skipped.map((x) => `Not checked: ${x.reason}`))),

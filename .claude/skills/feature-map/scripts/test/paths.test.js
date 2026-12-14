@@ -670,6 +670,43 @@ test('a trace task whose cited code holds no path is refused, done or closed, un
   assert.strictEqual(read(dir, `.feature-map/exploration/tasks/${again}.json`).no_paths, 'It only names the threshold.');
 });
 
+test('a trace task is not done while its records hold too few words for the paths they account for, or other tasks hold most of the paths, and coverage says so', () => {
+  const { dir, commit } = repo();
+  fs.writeFileSync(path.join(dir, 'src/many.js'), source('function many(a) {', ...Array.from({ length: 58 }, (_, i) => `  if (a === ${i}) return ${i};`), '}'));
+  commit('a file that decides 58 things');
+  finishTrace(dir);
+  const id = tracing(dir);
+  const paths = (held, rest) => Array.from({ length: 58 }, (_, i) => ({ path: 'src/many.js', line: i + 2, ...(i < held ? rest : { technical: 'a' }) }));
+  const flow = { record: 'flow.order.submit', means: 'The order is submitted.' };
+  const later = { task: 'task.f0f23454' };
+  const thin = [
+    'The records of feat.order.submit hold 30 sentences for 61 paths, too few to say what each path does:',
+    '- flow.order.submit: 60 paths, 10 sentences',
+    'The manual never shows the means of an entry, so a reader learns only what the record says. Write what happens on each path into the record its entry names, or into a rule or outcome of its own, and name that one.',
+  ];
+  const deferred = [
+    'Other tasks hold 31 of the 61 paths, so most of feat.order.submit is not traced:',
+    '- task.f0f23454: 31 paths',
+    'Follow those paths now, write what each does into a record, and name that record in the entry. Leave to other tasks only the smaller part that this one will not follow.',
+  ];
+  const rows = [
+    ['two paths for each sentence', paths(57, flow), null, []],
+    ['one path more', paths(58, flow), thin, ['- Submit Purchase Order (`feat.order.submit`): its records hold 30 sentences for 61 paths, too few to say what each path does.']],
+    ['just under half the paths in another task', paths(30, later), null, []],
+    ['just over half the paths in another task', paths(31, later), deferred, ['- Submit Purchase Order (`feat.order.submit`): other tasks hold 31 of its 61 paths, so most of it is not traced.']],
+  ];
+  const listedFor = () => fmap(dir, 'coverage').out.split('## Paths not accounted for\n\n')[1].split('\n\n## ')[0].split('\n').filter((l) => l.includes('feat.order.submit'));
+  assert.deepStrictEqual(rows.map(([name, entries]) => {
+    cites(dir, 'ev.many.read', [{ path: 'src/many.js', symbol: 'many' }], { claims: [{ record: 'feat.order.submit', claim: 'It decides.' }], paths: entries });
+    const listed = listedFor();
+    const { out } = fmap(dir, 'task', 'done', id, '--done', 'Traced it', '--no-second-reader', 'A test');
+    if (out.startsWith(`${id} traces`)) return [name, out.trim().split('\n').slice(2), listed];
+    assert.match(out, new RegExp(`^${id} is complete`, 'm'));
+    edit(dir, `.feature-map/exploration/tasks/${id}.json`, (t) => void (t.state = 'tracing'));
+    return [name, null, listed];
+  }), rows.map(([name, , said, listed]) => [name, said, listed]));
+});
+
 test('a rule shows its condition when a source one claim rests on holds a decision, when a claim says it always holds, or when its code cannot be read', () => {
   const dir = path.join(tmp(), 'app');
   fs.cpSync(repo().dir, dir, { recursive: true });

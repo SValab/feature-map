@@ -231,11 +231,15 @@ For each line in the list, add one entry to the evidence's `paths`, in one of th
 
 | Entry | When |
 |---|---|
-| `record` and `means` | The decision changes what a person sees, what is saved, or who is told. Name the rule, outcome, workflow, or feature that describes it. In `means`, say what happens on each side, in plain words. |
+| `record` and `means` | The decision changes what a person sees, what is saved, or who is told. Name the rule, outcome, workflow, or feature that describes it. In `means`, say what happens on each side, in plain words, after the record says it. |
 | `task` | The decision matters, and the task you are on will not follow it. Queue another task for the decision first, and name that task's id. Say in the `knowledge.limitations` of the feature or workflow what is left out, in the words of the business. The entry counts only while the queued task is open. The agent that finishes that task replaces the entry with one that names the record it wrote. |
 | `technical` | Neither side changes anything a person could notice. Say why in a few words. |
 
 `fmap paths <feature id> --json` prints, under each evidence id, an unfinished `entry` for each line that nothing accounts for. Complete each `entry`, and add it with `fmap set <evidence id> paths+ '<entry>' --json`, or write all the entries into the evidence file together.
+
+The manual never shows `means`. Write what happens on a path into the record first, as part of its statement, an exception, a step, or an outcome, and then name that record in the entry. A path is described when someone who reads only the record learns what happens on it. `fmap task done` refuses when the records hold fewer than one sentence for every two paths that name them. Passing that count does not prove that each path is described.
+
+Follow most of the paths in this task. `fmap task done` also refuses when other tasks hold more than half of them.
 
 Most lines that swallow an error, skip a step when a value is missing, or leave early are not technical, because the person is told the work succeeded when part of it did not happen. Record what those lines do.
 
@@ -350,6 +354,7 @@ For a `trace` task, `fmap task done` also refuses in each of these cases:
 
 - Nothing was written since the task was claimed.
 - A path is not accounted for.
+- The records hold too few words for the paths that name them, or other tasks hold most of the paths.
 - A cited file holds decisions outside any procedure that the evidence does not reach, and no task targets that file.
 - The evidence cites no code that decides anything. When the feature really decides nothing, pass `--no-paths "<why>"`.
 - A rule cites no line that decides it.
