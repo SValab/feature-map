@@ -328,7 +328,7 @@ test('task done refuses a high or critical concern that was not observed running
   assert.strictEqual(done.code, 0, done.out);
 });
 
-test('task done refuses any rule read only from the code when the run named a way to run the product, until the target of the task, which uses the rule, has a blocked verify task', () => {
+test('task done refuses a rule that refuses something and was read only from the code when the run named a way to run the product, until the target of the task, which uses the rule, has a blocked verify task', () => {
   const trace = (runtime, target) => {
     const dir = copy();
     fmap(dir, 'explore', 'start', '--runtime', runtime);
@@ -346,10 +346,48 @@ test('task done refuses any rule read only from the code when the run named a wa
   for (const [traced, verified, code, why] of rows) {
     const { dir, id, done: refused } = trace('Local server on port 3000', traced);
     assert.strictEqual(refused.code, 1, refused.out);
-    assert.match(refused.out, new RegExp(`rule\\.supplier\\.active was not observed on the running product\\. This run can run the product with Local server on port 3000, so each rule needs evidence from it\\. Prove it with the runtime you named at "explore start"\\. If the product cannot run now, run "fmap task add --work verify --target ${traced.replace(/\./g, '\\.')} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot run now>'"\\.`));
+    assert.match(refused.out, new RegExp(`rule\\.supplier\\.active was not observed on the running product\\. This run can run the product with Local server on port 3000, so each rule that limits or refuses something, and each failure, needs evidence from it\\. Prove it with the runtime you named at "explore start"\\. If the product cannot run now, or its data cannot reach them, run "fmap task add --work verify --target ${traced.replace(/\./g, '\\.')} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot show them now>'"\\.`));
     const vid = fmap(dir, 'task', 'add', '--target', verified, '--work', 'verify', '--objective', 'Order as an inactive supplier').out.match(/task\.[a-z0-9-]+/)[0];
     fmap(dir, 'task', 'set', vid, '--state', 'blocked', '--stop-reason', 'The server cannot reach the directory');
     const done = fmap(dir, 'task', 'done', id, '--no-remaining');
     assert.strictEqual(done.code, code, `a blocked verify task on ${why}: ${done.out}`);
+  }
+});
+
+test('a run that can run the product proves each failure and each serious concern on it, and leaves a calculation to the code', () => {
+  const CALCULATION = 'rules/rule.order.approval-threshold.json';
+  const REFUSED = 'outcomes/outcome.order.rejected.json';
+  const SERVER = 'Local server on port 3000';
+  const calculates = (dir, more) => edit(dir, `.feature-map/${CALCULATION}`, (r) => void Object.assign(r, { enforcement: 'not_applicable' }, more));
+  const reworded = (dir, file) => edit(dir, `.feature-map/${file}`, (o) => void (o.summary = 'The order stays as it was.'));
+  const rows = [
+    ['a calculation', SERVER, (dir) => calculates(dir), null],
+    ['a calculation with a serious concern', SERVER, (dir) => calculates(dir, SUSPENDED), 'rule.order.approval-threshold'],
+    ['a failure nobody ran', SERVER, (dir) => reworded(dir, REFUSED), 'outcome.order.rejected'],
+    ['a failure when the product cannot run', 'none: test fixture', (dir) => reworded(dir, REFUSED), null],
+    ['a success nobody ran', SERVER, (dir) => reworded(dir, 'outcomes/outcome.order.submitted.json'), null],
+    ['a failure a run showed', SERVER, (dir) => {
+      reworded(dir, REFUSED);
+      edit(dir, `${E}ev.order-service.run-threshold.json`, (e) => void e.claims.push({ record: 'outcome.order.rejected', claim: 'An order from a suspended supplier was refused.' }));
+    }, null],
+    ['a failure the task removed', SERVER, (dir) => {
+      const gone = { ...read(dir, `.feature-map/${REFUSED}`), id: 'outcome.order.lapsed', name: 'Order lapsed', lifecycle: { status: 'removed' } };
+      fs.writeFileSync(path.join(dir, '.feature-map/outcomes/outcome.order.lapsed.json'), JSON.stringify(gone, null, 2));
+    }, null],
+    ['a failure with a blocked verify task on its feature', SERVER, (dir) => {
+      reworded(dir, REFUSED);
+      const vid = fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'verify', '--objective', 'Order as a suspended supplier').out.match(/task\.[a-z0-9-]+/)[0];
+      fmap(dir, 'task', 'set', vid, '--state', 'blocked', '--stop-reason', 'No suspended supplier in the test data');
+    }, null],
+  ];
+  for (const [name, runtime, change, unseen] of rows) {
+    const dir = copy();
+    fmap(dir, 'explore', 'start', '--runtime', runtime);
+    fmap(dir, 'task', 'add', '--target', 'feat.order.submit', '--work', 'reinvestigate', '--objective', 'Read the feature again', '--importance', '5', '--cost', '1');
+    const id = fmap(dir, 'task', 'next').out.match(/task\.[a-z0-9-]+/)[0];
+    change(dir);
+    const done = fmap(dir, 'task', 'done', id, '--no-remaining');
+    const refused = (done.out.match(/^(?:ERROR:? )?(.*) (?:was|were) not observed on the running product/m) || [])[1];
+    assert.deepStrictEqual([done.code, refused || null], [unseen ? 1 : 0, unseen], `${name}: ${done.out}`);
   }
 });

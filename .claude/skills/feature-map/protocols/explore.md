@@ -18,6 +18,7 @@ A run is one session of exploration with a scope and a budget. Work through the 
 - Account for every path, part of step 6
 - Find handovers, part of step 6
 - Step 7: Verify
+- Check the risky claims on the product, part of step 7
 - Step 8: Reconcile
 - Get a second read, part of step 8
 - Step 9: Expand the frontier
@@ -37,7 +38,7 @@ Repeat steps 4 to 10 for each task, until `fmap task next` exits with code 3 or 
 - [ ] Step 4: Select a task with `fmap task next`.
 - [ ] Step 5: Establish the business boundary.
 - [ ] Step 6: Trace branches. Follow both ends, account for every path, then find handovers.
-- [ ] Step 7: Verify.
+- [ ] Step 7: Verify. Write the evidence from the code, then check the risky claims on the product.
 - [ ] Step 8: Reconcile. Fix errors and rerun `fmap validate` until it reports none. For a traced feature, get a second read.
 - [ ] Step 9: Expand the frontier.
 - [ ] Step 10: Complete the task with `fmap task done`. Fix errors and rerun `fmap task done` until it reports none. Then return to step 4.
@@ -292,11 +293,29 @@ When B has no feature record, queue a `trace` task for it, and write the handove
 
 Follow [verify.md](verify.md). Write one evidence record for each observation, citing every part of the source the observation rests on.
 
-When the repository's `AGENTS.md` or `CLAUDE.md` names a skill or an environment for running the product, use it here before you settle for `code_supported`. Run the product the way you named at `fmap explore start`. `fmap task done` refuses a high or critical concern that has not been observed on the running product. When you named a way to run the product at `fmap explore start`, `fmap task done` also refuses each rule the task wrote that has not been observed on the running product. When you cannot run the product now, add one `verify` task on the task's target, such as the feature a `trace` task traces or the record a `fill` task fills. Run `fmap task add --work verify --target <the task's target> --objective "<the rules and outcomes to observe>"`. Then run `fmap task set <new task id> --state blocked --stop-reason "<why the product cannot run now>"`. For `fmap task done`, that one `verify` task covers each rule the target uses, directly or through its workflows. A blocked `verify` task on another feature covers none of those rules.
+### Check the risky claims on the product
+
+Start this part once steps 5 and 6 are done and the records are written from the code, because the code shows every path and a run shows only the one it takes. Run the product the way you named at `fmap explore start`. When the repository's `AGENTS.md` or `CLAUDE.md` names a skill or an environment for running the product, use that one.
+
+1. List the claims to check. Take each claim of these kinds that the task wrote, or that a `verify` task names:
+   - **A refusal, a limit, or a failure**, including a control the product only hides or disables. Check the exact words the person sees, what is already saved by then, and what happens when the person tries again.
+   - **An answer to a question the product asks.** Give each answer, including "No".
+   - **The main path of each workflow.** Run it once, and compare what is saved with what the records say.
+   - **A claim the code left in doubt.** Examples are a claim that rests on a default the database sets, on an error that a helper may hide or raise again, or on a name whose definition you could not find.
+   - **A high or critical concern.**
+2. Before you run anything, write beside each claim what the records say will happen.
+3. Check each claim on the running product, several in one session where you can. After each one, read the screen, the saved data, and the product's log.
+4. When the product does something else, find the code that explains it. Then correct every record that says otherwise.
+
+Leave the rest without a run, such as a rule that only calculates, sorts, or fills in a value. Set the `enforcement` of such a rule to `not_applicable`.
+
+`fmap task done` refuses a high or critical concern that has not been observed on the running product. When you named a way to run the product, `fmap task done` also refuses two kinds of record until a run has shown them: each failure outcome the task wrote, and each rule the task wrote, unless the rule's `enforcement` is `not_applicable`. A run has shown an outcome when the run's evidence holds a claim on that outcome. A run has shown a rule, or a feature with a high or critical concern, when step 8 has raised that record to `runtime_verified`.
+
+When you cannot run the product now, or its data cannot reach a claim on your list, add one `verify` task on the task's target, such as the feature a `trace` task traces or the record a `fill` task fills. Run `fmap task add --work verify --target <the task's target> --objective "<the rules and outcomes to observe>"`. Then run `fmap task set <new task id> --state blocked --stop-reason "<why the product cannot show them now>"`. For `fmap task done`, that one `verify` task covers each rule the target uses and each outcome it reaches, directly or through its workflows. So check every claim you can reach before you add the task. A blocked `verify` task on another feature covers none of them.
 
 When you performed a feature on the running software and it worked, write what you did as an action. If an action for the feature exists, extend that action. "Write an action" in [../references/actions.md](../references/actions.md) says how.
 
-Done when each claim from steps 5 and 6 has evidence, or a limitation that says why it has none.
+Done when each claim from steps 5 and 6 has evidence, or a limitation that says why it has none, and each claim on your list was seen on the product or is named in the blocked `verify` task.
 
 ## Step 8: Reconcile (state `reconciled`)
 

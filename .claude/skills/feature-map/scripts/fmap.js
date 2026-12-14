@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const store = require('./lib/store');
 const { arr, of } = store;
-const { validateMap, SUMMARY_ADVICE } = require('./lib/validate');
+const { validateMap, SUMMARY_ADVICE, RUNTIME } = require('./lib/validate');
 const { gaps } = require('./lib/gaps');
 const graph = require('./lib/graph');
 const frontier = require('./lib/frontier');
@@ -561,7 +561,7 @@ const commands = {
     let data;
     if (kind === 'evidence') {
       const type = one('type', 'source_trace');
-      const ran = ['browser_observation', 'api_response', 'database_observation', 'runtime_execution'].includes(type);
+      const ran = RUNTIME.includes(type);
       data = { ...base, type, commit: head, sources: [], claims: [{ record: '', claim: '' }], method: '' };
       // Evidence read in another repository names that repository and its own commit, not this one's.
       if (opt.repository && !opt.repo) throw new Stop('--repository names the URL of the repository --repo reads, so it needs --repo.');
@@ -1042,23 +1042,25 @@ const commands = {
       if (kept) say(`${kept} warning(s) on claims carried unchanged from the evidence they supersede. They do not stop the task; reword such a claim when the warning applies.`);
       if (frozen.length && !opt.force) throw new Stop(`${frozen.length} warning(s) on evidence this task wrote. Fix them now: once the task is complete, its evidence keeps its sources and claims. To complete the task with the warnings, run the command again with --force.`);
       // A high or critical concern is proved on the running product, or a blocked verify task says why it cannot be.
-      // When the run named a way to run the product, every rule is held to that bar, not only the serious ones.
       const verifying = new Set(frontier.tasks(map).filter((t) => t.work === 'verify' && t.state === 'blocked' && t.stop_reason).map((t) => t.target));
       const links = graph.edges(map);
-      const usedBy = (id) => links.filter((e) => ['governed_by', 'realized_by'].includes(e.type) && e.to === id).map((e) => e.from);
+      const usedBy = (id) => links.filter((e) => ['governed_by', 'realized_by', 'produces'].includes(e.type) && e.to === id).map((e) => e.from);
       const target = ((map.byId.get(pos[2] || '') || {}).data || {}).target || '<the task\'s target>';
       const blockedVerify = (id) => verifying.has(id) || (verifying.has(target) && [...usedBy(id), ...usedBy(id).flatMap(usedBy)].includes(target));
       const serious = (s) => ['critical', 'high'].includes(s);
       const runStart = prev && frontier.checkpoints(map).find((c) => c.run === prev.run);
       const runtime = (((runStart && runStart.note) || '').match(/^Runtime: ([^|]*)/) || [])[1];
       const runnable = !!runtime && !/^none\b/i.test(runtime.trim());
-      const unproven = map.records.filter((r) => written.has(r.rel)).filter((r) => {
+      const limits = (d) => d.enforcement !== 'not_applicable';
+      const ran = new Set(graph.liveEvidence(map).filter((e) => RUNTIME.includes(e.type)).flatMap((e) => arr(e.claims).map((c) => c.record)));
+      const unproven = map.records.filter((r) => written.has(r.rel) && store.live(r.data)).filter((r) => {
         const d = r.data;
-        const concern = (r.kind === 'rule' && (runnable || serious(d.severity))) || (r.kind === 'feature' && arr(d.observations).some((o) => serious(o.severity)));
+        if (r.kind === 'outcome') return runnable && d.result === 'failure' && !ran.has(d.id) && !blockedVerify(d.id);
+        const concern = (r.kind === 'rule' && ((runnable && limits(d)) || serious(d.severity))) || (r.kind === 'feature' && arr(d.observations).some((o) => serious(o.severity)));
         return concern && (d.knowledge || {}).assessment !== 'runtime_verified' && !blockedVerify(d.id);
       }).map((r) => r.data.id);
-      const why = runnable ? `This run can run the product with ${runtime.trim()}, so each rule needs evidence from it` : 'Each carries a high or critical concern';
-      if (unproven.length) throw new Stop(`${unproven.join(', ')} ${unproven.length > 1 ? 'were' : 'was'} not observed on the running product. ${why}. Prove it with the runtime you named at "explore start". If the product cannot run now, run "fmap task add --work verify --target ${target} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot run now>'".`);
+      const why = runnable ? `This run can run the product with ${runtime.trim()}, so each rule that limits or refuses something, and each failure, needs evidence from it` : 'Each carries a high or critical concern';
+      if (unproven.length) throw new Stop(`${unproven.join(', ')} ${unproven.length > 1 ? 'were' : 'was'} not observed on the running product. ${why}. Prove it with the runtime you named at "explore start". If the product cannot run now, or its data cannot reach them, run "fmap task add --work verify --target ${target} --objective '<the rules and outcomes to observe>'", then "fmap task set <new task id> --state blocked --stop-reason '<why the product cannot show them now>'".`);
       const { task, warnings: shown } = frontier.finishTask(map, pos[2] || '', { done: many('done'), evidence: evidenceIds(), remaining: opt['no-remaining'] ? [] : null, unseconded: one('no-second-reader'), noPaths: one('no-paths') });
       for (const w of shown) say(`WARNING ${w}`);
       const cp = frontier.checkpoint(map, { note: `Completed ${task.id}` });

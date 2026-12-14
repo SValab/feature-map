@@ -697,4 +697,4 @@ function checkDaysAndColumns(rec, err) {
   }
 }
 
-module.exports = { validateMap, KINDS, SUMMARY_ADVICE };
+module.exports = { validateMap, KINDS, SUMMARY_ADVICE, RUNTIME: SUPPORT.runtime_verified };
