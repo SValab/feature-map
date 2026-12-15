@@ -1,0 +1,32 @@
+{
+  "schema_version": "0.2",
+  "id": "component.supplier-desk",
+  "kind": "component",
+  "type": "app",
+  "name": "Supplier Desk",
+  "summary": "Takes a supplier's registration or order and passes it to the service that handles it.",
+  "modules": [
+    "module.supplier-desk"
+  ],
+  "uses": [
+    {
+      "to": "component.supplier-service",
+      "how": "Registers a new supplier"
+    },
+    {
+      "to": "component.order-service",
+      "how": "Submits an order"
+    }
+  ],
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "feature.schema.json",
+  "title": "Feature: a meaningful unit of functionality",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "name"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^feat\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "feature" },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "parent": { "$ref": "common.schema.json#/$defs/ref" },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain": { "$ref": "common.schema.json#/$defs/ref" },
+        "capability": { "$ref": "common.schema.json#/$defs/ref" },
+        "modules": { "$ref": "common.schema.json#/$defs/refs" }
+      }
+    },
+    "actors": { "$ref": "common.schema.json#/$defs/texts" },
+    "preconditions": { "$ref": "common.schema.json#/$defs/texts" },
+    "observations": {
+      "description": "Behaviour worth telling a stakeholder that fits no rule or workflow step. A plain sentence, or an object that adds a severity, an impact, and a recommendation to the sentence.",
+      "type": "array",
+      "items": {
+        "type": ["string", "object"],
+        "minLength": 1,
+        "additionalProperties": false,
+        "required": ["statement"],
+        "properties": {
+          "statement": { "$ref": "common.schema.json#/$defs/text" },
+          "severity": { "$ref": "common.schema.json#/$defs/severity" },
+          "impact": { "$ref": "common.schema.json#/$defs/impact" },
+          "recommendation": { "$ref": "common.schema.json#/$defs/recommendation" },
+          "security": { "$ref": "common.schema.json#/$defs/security" }
+        }
+      }
+    },
+    "entry_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "type"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^entry\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+          "type": { "enum": ["ui", "api", "job", "schedule", "message", "event", "integration", "file_import", "cli", "other"] },
+          "description": { "type": "string" },
+          "called_by": { "type": "string", "minLength": 1, "description": "For agents only: what calls this entry point and with which values, or what was searched when nothing that calls it was found. The manual never shows it." },
+          "screen": { "type": "string", "description": "For agents only: how to reach and drive this entry point on screen, such as the menu path, the form, and the button. The manual never shows it." }
+        }
+      }
+    },
+    "workflows": { "$ref": "common.schema.json#/$defs/refs" },
+    "rules": { "$ref": "common.schema.json#/$defs/refs" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema_version": "0.2",
+  "id": "feat.supplier.register",
+  "kind": "feature",
+  "name": "Register Supplier",
+  "summary": "A company applies to become a supplier. The application waits for approval.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "classification": {
+    "domain": "domain.supplier-management",
+    "capability": "cap.supplier-lifecycle",
+    "modules": [
+      "module.supplier-desk"
+    ]
+  },
+  "actors": [
+    "supplier"
+  ],
+  "entry_points": [
+    {
+      "id": "entry.supplier.register.api",
+      "type": "api",
+      "description": "Registration request from the Supplier Desk"
+    }
+  ],
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

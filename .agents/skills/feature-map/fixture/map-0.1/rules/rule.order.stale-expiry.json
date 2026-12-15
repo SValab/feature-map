@@ -1,0 +1,33 @@
+{
+  "schema_version": "0.1",
+  "id": "rule.order.stale-expiry",
+  "kind": "rule",
+  "name": "Abandoned drafts expire",
+  "statement": "A draft order that is more than 30 days old is expired.",
+  "preconditions": [
+    "The order is still a draft"
+  ],
+  "parameters": [
+    {
+      "name": "Days before a draft expires",
+      "value": 30,
+      "unit": "days"
+    }
+  ],
+  "enforcement": "server",
+  "intended": {
+    "status": "stated",
+    "statement": "Draft orders that nobody touches for 30 days are expired."
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

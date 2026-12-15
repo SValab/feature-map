@@ -1,0 +1,10 @@
+{
+  "schema_version": "0.2",
+  "id": "outcome.order.rejected",
+  "kind": "outcome",
+  "name": "Order refused",
+  "summary": "The order is not accepted.",
+  "result": "failure",
+  "message": "Order {order reference} cannot be submitted.",
+  "next_step": "Ask an administrator to reactivate the supplier, or add at least one line to the order, then submit it again."
+}

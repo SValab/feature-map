@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manifest.schema.json",
+  "title": "Feature map manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "product", "sync"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^product\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+        "name": { "$ref": "common.schema.json#/$defs/text" },
+        "summary": { "type": "string" },
+        "audience": { "description": "Who uses the product and what for, as the code shows it. The manual's About page shows it under \"Who it is for\". fmap about --audience sets it.", "type": "string" },
+        "strengths": { "description": "What the product does that others in its field may not, as the code shows it, one item each. The About page lists them under \"What sets it apart\". fmap about --strength sets them.", "$ref": "common.schema.json#/$defs/texts" },
+        "works_with": {
+          "description": "The systems and services outside the product that it works with, as the code shows them. The manual's front picture draws each one, and the About page lists them under \"What it works with\". fmap works-with sets them. An item that is only a text is a name with no areas, as older maps hold it.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "$ref": "common.schema.json#/$defs/text" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "description": "What the business calls the system, in a few words. A name that matches an actor of a task joins the two in the picture.", "$ref": "common.schema.json#/$defs/text" },
+                  "summary": { "description": "What the product uses the system for, or what the system does for the product.", "$ref": "common.schema.json#/$defs/text" },
+                  "areas": { "description": "The business areas whose tasks use the system.", "$ref": "common.schema.json#/$defs/refs" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "repository": { "type": ["string", "null"] },
+    "source": { "description": "The repository the map reads, as a path from the map root, when the map sits outside it. Without it, the map reads the repository that holds it. fmap --source overrides it.", "type": "string" },
+    "sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["last_synchronized_commit", "open_revision"],
+      "properties": {
+        "last_synchronized_commit": { "$ref": "common.schema.json#/$defs/commit" },
+        "open_revision": { "type": ["string", "null"] }
+      }
+    },
+    "release_branches": {
+      "description": "The pattern of the source's release branch names, such as release/* or Product_V*. * matches any run of characters. fmap release suggests the checked-out branch's name as the label when it matches. Without it, release/*.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "ignore": {
+      "description": "Paths that hold no product, such as working notes, which Synchronize does not list as unmapped. A pattern ending in / names a folder. * matches within one folder, and ** across folders.",
+      "$ref": "common.schema.json#/$defs/texts"
+    },
+    "main_route": {
+      "description": "The way most work goes through the product, which the manual's front picture draws darker. fmap main-route writes it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["order", "level", "fingerprint"],
+      "properties": {
+        "order": { "description": "The areas the usual work passes through, in order, or its tasks.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+        "level": { "description": "The level at which the fingerprint was taken: tasks when the tasks that hand work on fit 9 boxes and 12 links, then capabilities, else areas.", "enum": ["task", "capability", "area"] },
+        "fingerprint": { "description": "The handovers into, out of, and between the route's areas or tasks, and the level, when the route was chosen.", "type": "string" }
+      }
+    },
+    "bounded_contexts": {
+      "description": "Reserved. Version 0.1 stores these and gives them no meaning.",
+      "type": "array",
+      "items": { "type": "object" }
+    }
+  }
+}

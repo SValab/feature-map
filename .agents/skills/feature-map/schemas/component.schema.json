@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "component.schema.json",
+  "title": "Component: a part the product is built from that runs, is called, or keeps data on its own. Only the developer copy of the manual shows it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "type", "name"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^component\\.[a-z0-9]+([.-][a-z0-9]+)*$" },
+    "kind": { "const": "component" },
+    "type": { "description": "app: people open it. service: it answers other parts. job: it starts by itself, on a schedule or an event. store: it keeps data. external: another organisation or product runs it.", "enum": ["app", "service", "job", "store", "external"] },
+    "name": { "$ref": "common.schema.json#/$defs/text" },
+    "summary": { "description": "What the part does, in plain words.", "$ref": "common.schema.json#/$defs/text" },
+    "aliases": { "$ref": "common.schema.json#/$defs/texts" },
+    "modules": { "description": "The modules people meet this part in.", "$ref": "common.schema.json#/$defs/refs" },
+    "uses": {
+      "description": "The other components this part calls, reads, or writes. Each is named once.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["to", "how"],
+        "properties": {
+          "to": { "$ref": "common.schema.json#/$defs/ref" },
+          "how": { "description": "What this part uses the other for, as a short phrase, such as \"Finds and closes stale drafts\".", "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "lifecycle": { "$ref": "common.schema.json#/$defs/lifecycle" },
+    "not_seen_working": { "$ref": "common.schema.json#/$defs/not_seen_working" },
+    "knowledge": { "$ref": "common.schema.json#/$defs/knowledge" },
+    "provenance": { "$ref": "common.schema.json#/$defs/provenance" }
+  }
+}

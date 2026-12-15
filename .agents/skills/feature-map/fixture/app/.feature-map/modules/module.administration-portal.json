@@ -1,0 +1,15 @@
+{
+  "schema_version": "0.2",
+  "id": "module.administration-portal",
+  "kind": "module",
+  "name": "Administration Portal",
+  "summary": "Staff-only area for controlling suppliers.",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

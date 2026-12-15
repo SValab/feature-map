@@ -1,0 +1,25 @@
+{
+  "schema_version": "0.2",
+  "id": "component.order-expiry",
+  "kind": "component",
+  "type": "job",
+  "name": "Order expiry job",
+  "summary": "Expires draft orders that have gone stale.",
+  "modules": [
+    "module.background-processing"
+  ],
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported",
+    "limitations": [
+      "No data store is in this repository. Orders are passed in, so where the job finds them was not found."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

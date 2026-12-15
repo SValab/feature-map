@@ -1,0 +1,44 @@
+{
+  "schema_version": "0.1",
+  "id": "feat.order.expire-stale",
+  "kind": "feature",
+  "name": "Expire Stale Orders",
+  "summary": "Draft orders that nobody has touched for a month are expired automatically.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "classification": {
+    "domain": "domain.procurement",
+    "capability": "cap.purchase-orders",
+    "modules": [
+      "module.background-processing"
+    ]
+  },
+  "actors": [
+    "scheduler"
+  ],
+  "entry_points": [
+    {
+      "id": "entry.order.expire.schedule",
+      "type": "schedule",
+      "description": "Nightly job"
+    }
+  ],
+  "rules": [
+    "rule.order.stale-expiry"
+  ],
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported",
+    "limitations": [
+      "What schedules the job, and how often, is not confirmed."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

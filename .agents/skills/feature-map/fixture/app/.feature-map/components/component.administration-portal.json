@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.2",
+  "id": "component.administration-portal",
+  "kind": "component",
+  "type": "app",
+  "name": "Administration Portal",
+  "summary": "Takes a staff member's decision to approve or suspend a supplier and passes it on.",
+  "modules": [
+    "module.administration-portal"
+  ],
+  "uses": [
+    {
+      "to": "component.supplier-service",
+      "how": "Approves and suspends suppliers"
+    }
+  ],
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

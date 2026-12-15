@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "revision.schema.json",
+  "title": "Revision: the knowledge changes assessed for one range of source commits",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "created_at", "baseline_commit", "target_commit", "status", "changes"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "type": "string", "pattern": "^rev\\.[0-9a-f]{7,}-[0-9a-f]{7,}$" },
+    "kind": { "const": "revision" },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "completed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "baseline_commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "target_commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "status": { "enum": ["open", "complete"] },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record", "classification"],
+        "properties": {
+          "record": { "$ref": "common.schema.json#/$defs/ref" },
+          "classification": {
+            "enum": [
+              "unclassified", "feature_added", "feature_removed", "behaviour_changed", "rule_changed",
+              "workflow_changed", "implementation_only", "map_corrected", "evidence_stale", "impact_uncertain"
+            ]
+          },
+          "reasons": { "$ref": "common.schema.json#/$defs/texts" },
+          "hint": { "type": "string" },
+          "note": { "type": "string" },
+          "corrected": { "description": "True when the record was also wrong before the change, and re-investigation corrected it.", "type": "boolean" },
+          "unflagged": { "description": "True when re-investigation found the record and no evidence change flagged it, or the change came from a file other than the ones that flagged it.", "type": "boolean" },
+          "paths": { "description": "The changed files that flagged the record.", "$ref": "common.schema.json#/$defs/texts" },          "cause": { "description": "The changed file whose change made the difference, as the agent found it, or a list of files when several did.", "type": ["string", "array"], "minLength": 1, "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "indirect": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record", "via"],
+        "properties": {
+          "record": { "$ref": "common.schema.json#/$defs/ref" },
+          "via": { "description": "The flagged record this one was reached through.", "$ref": "common.schema.json#/$defs/ref" },
+          "paths": { "description": "The changed files that flagged the via record.", "$ref": "common.schema.json#/$defs/texts" },
+          "weak": { "description": "True when only a claim that something is absent flagged the via record.", "type": "boolean" }
+        }
+      }
+    },
+    "unmapped": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "added": { "$ref": "common.schema.json#/$defs/texts" },
+        "modified": { "$ref": "common.schema.json#/$defs/texts" },
+        "binaries": { "description": "Changed binary files that no evidence cites, such as a compiled library. Check that each was rebuilt.", "$ref": "common.schema.json#/$defs/texts" }
+      }
+    },
+    "outside_cited_lines": {
+      "description": "Changed files that evidence cites, where the change fell outside the lines that some of that evidence cites.",
+      "$ref": "common.schema.json#/$defs/texts"
+    },
+    "tasks": { "$ref": "common.schema.json#/$defs/refs" }
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "schema_version": "0.1",
+  "id": "flow.order.submit",
+  "kind": "workflow",
+  "name": "Submit a purchase order",
+  "summary": "What happens from the moment a supplier submits an order.",
+  "triggers": [
+    {
+      "type": "api_call",
+      "description": "A supplier submits an order in the Supplier Desk"
+    }
+  ],
+  "actors": [
+    "supplier"
+  ],
+  "entry_steps": [
+    "check-supplier"
+  ],
+  "steps": [
+    {
+      "id": "check-supplier",
+      "type": "decision",
+      "description": "Is the supplier active?"
+    },
+    {
+      "id": "check-lines",
+      "type": "decision",
+      "description": "Does the order have at least one line?"
+    },
+    {
+      "id": "total",
+      "type": "action",
+      "description": "The order total is calculated"
+    },
+    {
+      "id": "check-total",
+      "type": "decision",
+      "description": "Is the total above the approval threshold?"
+    },
+    {
+      "id": "submitted",
+      "type": "outcome",
+      "description": "The order is submitted",
+      "outcome": "outcome.order.submitted"
+    },
+    {
+      "id": "pending",
+      "type": "outcome",
+      "description": "The order waits for approval",
+      "outcome": "outcome.order.pending-approval"
+    },
+    {
+      "id": "refused-supplier",
+      "type": "outcome",
+      "description": "The order is refused: the supplier is not active",
+      "outcome": "outcome.order.rejected"
+    },
+    {
+      "id": "refused-empty",
+      "type": "outcome",
+      "description": "The order is refused: it has no lines",
+      "outcome": "outcome.order.rejected"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "check-supplier",
+      "to": "check-lines",
+      "condition": "Yes"
+    },
+    {
+      "from": "check-supplier",
+      "to": "refused-supplier",
+      "condition": "No"
+    },
+    {
+      "from": "check-lines",
+      "to": "total",
+      "condition": "Yes"
+    },
+    {
+      "from": "check-lines",
+      "to": "refused-empty",
+      "condition": "No"
+    },
+    {
+      "from": "total",
+      "to": "check-total"
+    },
+    {
+      "from": "check-total",
+      "to": "pending",
+      "condition": "Yes"
+    },
+    {
+      "from": "check-total",
+      "to": "submitted",
+      "condition": "No"
+    }
+  ],
+  "rules": [
+    "rule.supplier.active",
+    "rule.order.approval-threshold"
+  ],
+  "knowledge": {
+    "coverage": "substantial",
+    "assessment": "code_supported",
+    "limitations": [
+      "Who approves a waiting order, and how, has not been found."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  },
+  "review": {
+    "state": "provisional"
+  }
+}

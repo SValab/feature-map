@@ -1,0 +1,16 @@
+{
+  "schema_version": "0.2",
+  "id": "cap.supplier-lifecycle",
+  "kind": "capability",
+  "name": "Manage Supplier Lifecycle",
+  "summary": "Take a supplier from registration through approval to suspension.",
+  "domain": "domain.supplier-management",
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "inferred"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

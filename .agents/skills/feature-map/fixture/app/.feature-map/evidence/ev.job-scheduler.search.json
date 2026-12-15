@@ -1,0 +1,23 @@
+{
+  "schema_version": "0.2",
+  "id": "ev.job-scheduler.search",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src",
+      "symbol": "expireStaleOrders"
+    }
+  ],
+  "claims": [
+    {
+      "record": "component.job-scheduler",
+      "claim": "No code in this repository starts the order expiry job.",
+      "absence": true,
+      "assumption": "A scheduler outside this repository starts the job, because the job needs no person and no page leads to it."
+    }
+  ],
+  "method": "Searched src for expireStaleOrders. The only hits are the function and its export in the job itself.",
+  "observed_at": "2026-10-14T09:00:00Z"
+}

@@ -1,0 +1,8 @@
+{
+  "schema_version": "0.2",
+  "id": "outcome.order.submitted",
+  "kind": "outcome",
+  "name": "Order submitted",
+  "summary": "The order goes to the supplier.",
+  "result": "success"
+}

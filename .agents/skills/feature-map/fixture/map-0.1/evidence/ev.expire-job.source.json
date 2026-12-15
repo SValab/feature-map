@@ -1,0 +1,28 @@
+{
+  "schema_version": "0.1",
+  "id": "ev.expire-job.source",
+  "kind": "evidence",
+  "type": "source_trace",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "src/jobs/expire-orders.js",
+      "symbol": "expireStaleOrders"
+    }
+  ],
+  "claims": [
+    {
+      "record": "feat.order.expire-stale",
+      "claim": "The job expires draft orders and touches no other status."
+    },
+    {
+      "record": "rule.order.stale-expiry",
+      "claim": "A draft is stale when it was created more than 30 days ago."
+    }
+  ],
+  "method": "Read the source",
+  "observed_at": "2026-10-14T09:00:00Z",
+  "limitations": [
+    "Age is measured from creation, which may differ from \"nobody touches it\"."
+  ]
+}

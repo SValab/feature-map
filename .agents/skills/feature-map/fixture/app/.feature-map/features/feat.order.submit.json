@@ -1,0 +1,45 @@
+{
+  "schema_version": "0.2",
+  "id": "feat.order.submit",
+  "kind": "feature",
+  "name": "Submit Purchase Order",
+  "summary": "A supplier submits an order. Large orders wait for approval.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "classification": {
+    "domain": "domain.procurement",
+    "capability": "cap.purchase-orders",
+    "modules": [
+      "module.supplier-desk"
+    ]
+  },
+  "actors": [
+    "supplier"
+  ],
+  "entry_points": [
+    {
+      "id": "entry.order.submit.ui",
+      "type": "ui",
+      "description": "The new order form in the Supplier Desk",
+      "screen": "Orders menu, New order, Submit button at the foot of the form"
+    },
+    {
+      "id": "entry.order.submit.api",
+      "type": "api",
+      "description": "Order submission from the Supplier Desk",
+      "called_by": "src/portal/routes.js, which hands submitOrder each POST to /orders. Nothing else in src/ calls it."
+    }
+  ],
+  "workflows": [
+    "flow.order.submit"
+  ],
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported"
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

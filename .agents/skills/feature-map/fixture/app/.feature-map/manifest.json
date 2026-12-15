@@ -1,0 +1,36 @@
+{
+  "schema_version": "0.2",
+  "product": {
+    "id": "product.supplier-platform",
+    "name": "Supplier Platform",
+    "summary": "Lets suppliers register and take purchase orders, and lets staff control which suppliers may trade.",
+    "audience": "Suppliers, who register and submit purchase orders, and administrators, who approve and suspend suppliers.",
+    "strengths": [
+      "A supplier can trade only once an administrator approves it, and stops when an administrator suspends it.",
+      "An order above the approval threshold waits for approval before it goes ahead.",
+      "Draft orders that nobody touches for 30 days expire on their own."
+    ],
+    "works_with": [
+      {
+        "name": "Job scheduler",
+        "summary": "Runs the expiry of stale draft orders.",
+        "areas": [
+          "domain.procurement"
+        ]
+      }
+    ]
+  },
+  "repository": null,
+  "sync": {
+    "last_synchronized_commit": "1111111111111111111111111111111111111111",
+    "open_revision": null
+  },
+  "main_route": {
+    "order": [
+      "domain.supplier-management",
+      "domain.procurement"
+    ],
+    "level": "task",
+    "fingerprint": "f300b2d434eb5977d23930d183cbd8fdae06b0ad"
+  }
+}

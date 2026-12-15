@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "draft.schema.json",
+  "title": "Draft: what changed for readers since the last release on this branch. fmap sync complete works it out again, and fmap release freezes it",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "kind", "starting_release", "baseline", "entries", "corrections"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "const": "draft.next" },
+    "kind": { "const": "draft" },
+    "starting_release": { "description": "The newest release whose map commit lies on the branch's own first-parent history, whose reader text the draft compares against, or null when none does. fmap sync complete works it out from Git history.", "$ref": "common.schema.json#/$defs/release_ref" },
+    "baseline": {
+      "description": "The reader text fmap migrate or fmap init captured, which the draft compares against while no release lies on the branch's own first-parent history. A release keeps it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["captured_at", "commit", "reader_text"],
+      "properties": {
+        "captured_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "commit": { "description": "The commit the map was synchronized to when the text was captured.", "$ref": "common.schema.json#/$defs/commit" },
+        "reader_text": { "$ref": "common.schema.json#/$defs/reader_texts" }
+      }
+    },
+    "seen": { "description": "The reader text of records the starting text lacks, as it stood when a sync first met them.", "$ref": "common.schema.json#/$defs/reader_texts" },
+    "entries": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/reader_change" } },
+    "corrections": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/reader_change" } }
+  }
+}

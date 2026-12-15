@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.2",
+  "id": "component.supplier-service",
+  "kind": "component",
+  "type": "service",
+  "name": "Supplier service",
+  "summary": "Registers, approves, and suspends suppliers.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported",
+    "limitations": [
+      "No data store is in this repository. Suppliers are passed in, so where the product keeps them was not found."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}

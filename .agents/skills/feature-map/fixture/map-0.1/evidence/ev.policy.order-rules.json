@@ -1,0 +1,29 @@
+{
+  "schema_version": "0.1",
+  "id": "ev.policy.order-rules",
+  "kind": "evidence",
+  "type": "documentation",
+  "commit": "1111111111111111111111111111111111111111",
+  "sources": [
+    {
+      "path": "docs/procurement-policy.md"
+    }
+  ],
+  "claims": [
+    {
+      "record": "rule.order.approval-threshold",
+      "claim": "The policy says orders of 10 000 or more need approval.",
+      "aspect": "intended"
+    },
+    {
+      "record": "rule.order.stale-expiry",
+      "claim": "The policy says drafts untouched for 30 days expire.",
+      "aspect": "intended"
+    }
+  ],
+  "method": "Read the document",
+  "observed_at": "2026-10-14T09:00:00Z",
+  "limitations": [
+    "A document in the repository is not stakeholder approval."
+  ]
+}

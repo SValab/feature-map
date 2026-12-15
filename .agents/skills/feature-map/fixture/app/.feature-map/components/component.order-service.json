@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.2",
+  "id": "component.order-service",
+  "kind": "component",
+  "type": "service",
+  "name": "Order service",
+  "summary": "Takes an order from the part that calls it, and submits it.",
+  "lifecycle": {
+    "status": "active"
+  },
+  "knowledge": {
+    "coverage": "partial",
+    "assessment": "code_supported",
+    "limitations": [
+      "No data store is in this repository. Orders are passed in, so where the product keeps them was not found."
+    ]
+  },
+  "provenance": {
+    "first_observed_commit": "1111111111111111111111111111111111111111",
+    "last_assessed_commit": "1111111111111111111111111111111111111111"
+  }
+}
