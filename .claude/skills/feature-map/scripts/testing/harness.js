@@ -375,6 +375,7 @@ module.exports = {
   validates,
   git,
   copy,
+  fixtureRepo,
   repo,
   committedRepo,
   explorationTasks,
