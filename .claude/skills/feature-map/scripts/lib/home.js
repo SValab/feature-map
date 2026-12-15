@@ -31,12 +31,21 @@ function arrowKey(links) {
   return meanings.length ? `<p class="key">${meanings.map(([, kind, words]) => `<span><svg viewBox="0 0 26 8" aria-hidden="true"><path class="link${kind}" d="M0 4H26"/></svg>${words}</span>`).join('')}</p>` : '';
 }
 
+function roleFilter({ people }, esc) {
+  if (people.length < 2) return '';
+  const label = 'Show what matters to';
+  const choices = [{ id: '', name: 'Everyone' }, ...people];
+  const buttons = choices.map((p) => `<button type="button" data-show="${p.id}" aria-pressed="${!p.id}">${esc(p.name)}</button>`).join('');
+  const picker = people.length > 8 ? `<details><summary>Everyone</summary><div>${buttons}</div></details>` : buttons;
+  return `<div class="lens" role="group" aria-label="${label}"><strong>${label}</strong>${picker}</div>`;
+}
+
 function homePage(kit, ctx, contents, { hero, notes }) {
   const { AT, esc, href } = kit;
   const view = overview(contents, ctx.setup);
   const drawn = view.areas.length > 0;
   const { html } = drawn ? zoomPicture(view, { areaHref: (id) => href(AT.home, AT.area(id)), taskHref: (id) => href(AT.home, AT.task(id)) }) : { html: '' };
-  const who = view.people.length > 1 ? `<div class="lens" role="group" aria-label="Show what matters to"><strong>Show what matters to</strong><button type="button" data-show="" aria-pressed="true">Everyone</button>${view.people.map((p) => `<button type="button" data-show="${p.id}" aria-pressed="false">${esc(p.name)}</button>`).join('')}</div>` : '';
+  const who = roleFilter(view, esc);
   const choices = [
     '<div class="choices" hidden><div class="views" role="group" aria-label="Show the product as"><button type="button" data-view="picture" aria-pressed="false">Picture</button><button type="button" data-view="words" aria-pressed="true">Words</button></div>',
     '<button type="button" class="movement" role="switch" aria-checked="true" aria-describedby="about-movement"><i></i>Zoom movement</button><p class="movement-note" id="about-movement">Turn this off if the movement makes you dizzy. The picture then changes without moving.</p></div>',

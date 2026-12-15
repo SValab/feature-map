@@ -953,6 +953,7 @@ test('the front picture keeps every area, person, and outside system apart, ever
     ['one area with one task', [['orders', 1]]],
     ['an area with no task', [['orders', 2], ['stock', 0]]],
     ['one area with 60 tasks that stand alone', [['orders', 60]]],
+    ['one task handing over to two areas across a full grid', [['orders', 22], ['stock', 1], ['payments', 1]], [['stock.1', 'orders.1'], ['orders.1', 'stock.1'], ['orders.1', 'payments.1']]],
     ['tasks in a line', [['orders', 5]], chain('orders', 5)],
     ['nine tasks in a line, with a link that skips to the last', [['orders', 9]], [...chain('orders', 9), ['orders.6', 'orders.9']]],
     ['a link that skips a task, and one that goes back', [['orders', 4]], [...chain('orders', 4), ['orders.1', 'orders.4'], ['orders.4', 'orders.1']]],
@@ -960,7 +961,12 @@ test('the front picture keeps every area, person, and outside system apart, ever
     ['work that arrives from and goes on to other areas', [['orders', 4], ['stock', 2], ['payments', 6]], [['stock.1', 'orders.1'], ['orders.1', 'orders.2'], ['orders.2', 'payments.1'], ['orders.2', 'payments.2'], ['payments.1', 'orders.3']]],
     ['24 areas in a ring, with 12 people and 15 outside systems', many, many.map(([id], i) => [`${id}.1`, `${many[(i + 1) % 24][0]}.2`]), { people: 12, systems: 15 }],
   ]) {
-    const { size, frame, areas: drawn, people, systems, insides } = pictureOf(areas, links, around);
+    const { size, frame, areas: drawn, people, systems, insides, between } = pictureOf(areas, links, around);
+    const labels = between.map((edge) => edge.label).filter(Boolean);
+    assert.deepStrictEqual(overlaps({ boxes: [...drawn, ...labels], texts: [], links: [] }), [], what);
+    for (const edge of between) {
+      assert.ok(!drawn.some((a) => a.id !== edge.from && a.id !== edge.to && runsThrough(edge.pts, a)), what);
+    }
     assert.deepStrictEqual(drawn.map((a) => a.id), areas.map(([id]) => id), what);
     assert.deepStrictEqual(overlaps({ boxes: [...drawn, ...people, ...systems], texts: [], links: [] }), [], what);
     assert.ok(drawn.every(within(frame)) && [frame, ...people, ...systems].every(within({ x: 0, y: 0, ...size })), what);
@@ -970,7 +976,7 @@ test('the front picture keeps every area, person, and outside system apart, ever
       assert.ok([...cards, ...gates].every(within({ x: 0, y: 0, ...INSIDE })), `${what}: ${id}`);
       const joined = (links || []).filter((l) => l.some((t) => t.startsWith(`${id}.`))).map(([from, to]) => `${from}->${to}`);
       assert.deepStrictEqual(arrows.map((a) => `${a.from}->${a.to}`).sort(), joined.sort(), `${what}: ${id}`);
-      const crossed = arrows.flatMap((a) => cards.filter((c) => c.id !== a.from && c.id !== a.to && runsThrough(a.pts, c)).map((c) => `${a.from}->${a.to} through ${c.id}`));
+      const crossed = arrows.flatMap((a) => [...cards, ...gates].filter((c) => c.id !== a.from && c.id !== a.to && runsThrough(a.pts, c)).map((c) => `${a.from}->${a.to} through ${c.id}`));
       assert.deepStrictEqual(crossed, [], `${what}: ${id}`);
     }
   }

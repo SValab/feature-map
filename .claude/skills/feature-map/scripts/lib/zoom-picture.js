@@ -1,34 +1,48 @@
 'use strict';
-const { esc } = require('./svg');
+const { esc, wrap, LABEL_SPOTS } = require('./svg');
 const { plural } = require('./prose');
 
-const AREA = { w: 300, h: 190, gapX: 130, gapY: 112 };
+const AREA = { w: 300, h: 190, gapX: 188, gapY: 120 };
 const INSIDE = { w: 1000, h: 1000 * AREA.h / AREA.w, top: 146, side: 34, withGates: 205 };
-const CARD = { w: 200, h: 120, gapX: 54, gapY: 34 };
+const CARD = { w: 200, h: 120, gapX: 36, gapY: 28 };
 const DETAIL = { w: 1000, h: 600 };
-const PERSON = { w: 165, h: 60, gap: 24 };
-const SYSTEM = { w: 190, h: 76, gap: 22 };
-const GATE = { w: 150, h: 92, gap: 14, most: 4 };
+const SIDE = { w: 186, gap: 12, chars: 18, swatches: 8 };
+const GATE = { w: 150, h: 112, gap: 14, most: 4 };
 const FRAME = { pad: 26, top: 62, gap: 50 };
 const WINDOW = { w: 1190, h: 800 };
 const SHOWN_AT_MOST = 3;
 const CORNER = 14;
-const LARGEST_WORDS = 1.4;
 
 const insideScale = AREA.w / INSIDE.w;
-const stackHeight = (n, { h, gap }) => Math.max(0, n * h + (n - 1) * gap);
 const middle = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 const place = (r) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
 const rectOf = (r) => [r.x, r.y, r.w, r.h].map((n) => Math.round(n * 100) / 100).join(' ');
 const round = (n) => Math.round(n * 10) / 10;
 
-function gridFor(n) {
-  const scale = (cols) => Math.min(WINDOW.w / (cols * (AREA.w + AREA.gapX) + PERSON.w + SYSTEM.w + 2 * FRAME.gap), WINDOW.h / (Math.ceil(n / cols) * (AREA.h + AREA.gapY) + FRAME.top));
-  const cols = Array.from({ length: n }, (_, i) => i + 1).reduce((best, c) => (scale(c) > scale(best) ? c : best), 1);
+function sideGrid(list) {
+  const cols = Math.ceil(Math.sqrt(list.length / 8));
+  const boxes = [];
+  let h = 0;
+  for (let i = 0; i < list.length; i += cols) {
+    const row = list.slice(i, i + cols);
+    const height = Math.max(...row.map((p) => {
+      const lines = wrap(p.name, SIDE.chars, Infinity).reduce((n, line) => n + Math.ceil(line.length / SIDE.chars), 0);
+      return 24 + 18 * lines + Math.ceil(p.areas.length / SIDE.swatches) * 13;
+    }));
+    if (i) h += SIDE.gap;
+    row.forEach((p, j) => boxes.push({ id: p.id, x: j * (SIDE.w + SIDE.gap), y: h, w: SIDE.w, h: height }));
+    h += height;
+  }
+  return { boxes, h, w: cols ? cols * (SIDE.w + SIDE.gap) - SIDE.gap : 0 };
+}
+
+function gridFor(n, sides) {
+  const scale = (cols) => Math.min(WINDOW.w / (cols * AREA.w + (cols - 1) * AREA.gapX + FRAME.pad * 2 + sides), WINDOW.h / (Math.ceil(n / cols) * (AREA.h + AREA.gapY) - AREA.gapY + FRAME.top + FRAME.pad));
+  const least = n > 2 ? 2 : 1;
+  const cols = Array.from({ length: n - least + 1 }, (_, i) => least + i).reduce((best, c) => (scale(c) > scale(best) ? c : best), least);
   return { cols, rows: Math.ceil(n / cols), slot: (i) => {
     const row = Math.floor(i / cols);
-    const inRow = Math.min(cols, n - row * cols);
-    return { x: (i % cols + (cols - inRow) / 2) * (AREA.w + AREA.gapX), y: row * (AREA.h + AREA.gapY) };
+    return { x: (i % cols) * (AREA.w + AREA.gapX), y: row * (AREA.h + AREA.gapY) };
   } };
 }
 
@@ -61,7 +75,7 @@ function edgePoint(r, towards) {
   return { x: c.x + dx * k, y: c.y + dy * k };
 }
 
-const arrowPath = (d, classes) => `<path class="${classes}" d="${d}" marker-end="url(#arrow-tip)"/>`;
+const arrowPath = (d, classes, title) => `<path class="${classes}" d="${d}" marker-end="url(#arrow-tip)"${title ? ` tabindex="0" role="img" pointer-events="stroke"><title>${title}</title></path>` : '/>'}`;
 
 function straight(a, b, shift = 0) {
   const p = edgePoint(a, middle(b));
@@ -69,7 +83,7 @@ function straight(a, b, shift = 0) {
   const length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
   const off = { x: -(q.y - p.y) / length * shift, y: (q.x - p.x) / length * shift };
   const [from, to] = [p, q].map((at) => ({ x: at.x + off.x, y: at.y + off.y }));
-  return { d: `M${round(from.x)} ${round(from.y)}L${round(to.x)} ${round(to.y)}`, pts: [from, to], middle: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } };
+  return { d: `M${round(from.x)} ${round(from.y)}L${round(to.x)} ${round(to.y)}`, pts: [from, to] };
 }
 
 function crosses(p, q, r) {
@@ -103,19 +117,65 @@ function rounded(pts) {
   return `M${round(start.x)} ${round(start.y)}${pts.slice(1, -1).map(corner).join('')}L${round(end.x)} ${round(end.y)}`;
 }
 
-function cheapestWay(from, to, others, lanes) {
-  const x1 = middle(from).x;
-  const x2 = middle(to).x;
+function betweenAreas(a, b, frame, reverse) {
+  const across = AREA.w + AREA.gapX;
+  const down = AREA.h + AREA.gapY;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (Math.abs(dx) <= across && Math.abs(dy) <= down && (!reverse || !dx || !dy)) {
+    return straight(a, b, reverse ? (dx ? 42 : 76) : 0).pts;
+  }
+  const p = middle(a);
+  const q = middle(b);
+  const lane = (at, step, limit) => {
+    const side = at + step < limit ? 1 : -1;
+    return at + side * (step / 2 + (reverse ? Math.sign(dx || dy) * 18 : 0));
+  };
+  const x = dx ? q.x - Math.sign(dx) * across / 2 : lane(p.x, across, frame.x + frame.w);
+  const y = dy ? p.y + Math.sign(dy) * down / 2 : lane(p.y, down, frame.y + frame.h);
+  const bends = !dy ? [{ x: p.x, y }, { x: q.x, y }]
+    : !dx ? [{ x, y: p.y }, { x, y: q.y }]
+      : [{ x: p.x, y }, { x, y }, { x, y: q.y }];
+  return [edgePoint(a, bends[0]), ...bends, edgePoint(b, bends.at(-1))];
+}
+
+function labelOn(pts, text, taken, frame) {
+  const segments = pts.slice(1).map((q, i) => ({ p: pts[i], q, length: Math.hypot(q.x - pts[i].x, q.y - pts[i].y) }));
+  segments.sort((a, b) => b.length - a.length);
+  const lines = wrap(text, 17, 4);
+  const full = { w: Math.min(144, 14 + 8 * Math.max(...lines.map((l) => l.length))), h: 8 + lines.length * 16 };
+  for (const { w, h } of [full, { w: 24, h: 24 }]) {
+    for (const { p, q } of segments) {
+      for (const t of LABEL_SPOTS) {
+        const x = p.x + (q.x - p.x) * t - w / 2;
+        const y = p.y + (q.y - p.y) * t - h / 2;
+        if (x < frame.x || x + w > frame.x + frame.w || y < frame.y + FRAME.top || y + h > frame.y + frame.h) continue;
+        if (taken.some((r) => x < r.x + r.w + 5 && r.x < x + w + 5 && y < r.y + r.h + 5 && r.y < y + h + 5)) continue;
+        const box = { x, y, w, h };
+        taken.push(box);
+        return box;
+      }
+    }
+  }
+}
+
+function cheapestWay(from, to, others, lanes, exits) {
+  const leg = (box, y, gap) => {
+    const { x, y: center } = middle(box);
+    const exit = exits?.get(box);
+    if (exit) return [edgePoint(box, { x: exit, y: center }), { x: exit, y: center }, { x: exit, y }];
+    return [{ x, y: y < box.y ? box.y - gap : box.y + box.h + gap + 1 }, { x, y }];
+  };
   return lanes.map((y) => {
-    const pts = [{ x: x1, y: y < from.y ? from.y - 4 : from.y + from.h + 5 }, { x: x1, y }, { x: x2, y }, { x: x2, y: y < to.y ? to.y - 6 : to.y + to.h + 7 }];
-    const hits = others.filter((r) => pts.slice(1).some((p, i) => crosses(pts[i], p, r))).length + [from, to].filter((r) => y > r.y && y < r.y + r.h).length;
-    return { pts, hits, cost: hits * 1e5 + Math.abs(y - pts[0].y) + Math.abs(y - pts[3].y) };
+    const pts = [...leg(from, y, 4), ...leg(to, y, 6).reverse()];
+    const hits = others.filter((r) => pts.slice(1).some((p, i) => crosses(pts[i], p, r))).length + [from, to].filter((r) => !exits?.has(r) && y > r.y && y < r.y + r.h).length;
+    return { pts, hits, cost: hits * 1e5 + Math.abs(y - pts[0].y) + Math.abs(y - pts.at(-1).y) };
   }).reduce((best, w) => (w.cost < best.cost ? w : best));
 }
 
 function around(from, to, others, lanes) {
   if (!others.some((r) => crosses(middle(from), middle(to), r))) return straight(from, to);
-  const across = cheapestWay(from, to, others, lanes.rows);
+  const across = cheapestWay(from, to, others, lanes.rows, lanes.exits);
   const down = cheapestWay(turned(from), turned(to), others.map(turned), lanes.columns);
   const pts = down.hits < across.hits ? down.pts.map(turnedPoint) : across.pts;
   return { d: rounded(pts), pts };
@@ -191,20 +251,23 @@ function zoomPicture(view, { areaHref, taskHref }) {
     const [from, to] = [taskOf(l.from).area, taskOf(l.to).area];
     if (from !== to) between.set(`${from}>${to}`, [...(between.get(`${from}>${to}`) || []), l]);
   }
-  const { cols, rows, slot } = gridFor(areas.length);
+  const left = sideGrid(people);
+  const right = sideGrid(systems);
+  const sideWidth = (grid) => grid.w ? grid.w + FRAME.gap : 0;
+  const { cols, rows, slot } = gridFor(areas.length, sideWidth(left) + sideWidth(right));
   const order = shortestArrows(areas.map((a) => a.id), [...between.keys()].map((k) => k.split('>')), slot);
 
-  const frame = { x: PERSON.w + FRAME.gap, w: cols * AREA.w + (cols - 1) * AREA.gapX + FRAME.pad * 2, h: FRAME.top + rows * AREA.h + (rows - 1) * AREA.gapY + FRAME.pad };
-  const size = { w: frame.x + frame.w + FRAME.gap + SYSTEM.w, h: Math.max(frame.h, stackHeight(systems.length, SYSTEM) + 40, stackHeight(people.length, PERSON) + 40) };
+  const frame = { x: sideWidth(left), w: cols * AREA.w + (cols - 1) * AREA.gapX + FRAME.pad * 2, h: FRAME.top + rows * AREA.h + (rows - 1) * AREA.gapY + FRAME.pad };
+  const size = { w: frame.x + frame.w + sideWidth(right), h: Math.max(frame.h, right.h, left.h) };
   frame.y = (size.h - frame.h) / 2;
   const rects = new Map();
   order.forEach((id, i) => {
     const at = slot(i);
     rects.set(id, { x: frame.x + FRAME.pad + at.x, y: frame.y + FRAME.top + at.y, w: AREA.w, h: AREA.h });
   });
-  const stack = (list, box, x) => list.forEach((p, i) => rects.set(p.id, { x, y: (size.h - stackHeight(list.length, box)) / 2 + i * (box.h + box.gap), w: box.w, h: box.h }));
-  stack(people, PERSON, 0);
-  stack(systems, SYSTEM, size.w - SYSTEM.w);
+  const side = (grid, x) => grid.boxes.forEach((b) => rects.set(b.id, { ...b, x: x + b.x, y: (size.h - grid.h) / 2 + b.y }));
+  side(left, 0);
+  side(right, size.w - right.w);
 
   const hop = (end, l) => into(l[end], `<b>${esc(taskOf(l[end]).name)}</b>${esc(words(l) || (l.passes ? '' : end === 'from' ? 'Makes this task possible' : 'Becomes possible after this task'))}`, { classes: 'hop', style: tint(areaOf(taskOf(l[end]).area)) });
   const hops = (end, list) => list.slice(0, SHOWN_AT_MOST).map((l) => hop(end, l)).join('') + (list.length > SHOWN_AT_MOST ? `<p>And ${list.length - SHOWN_AT_MOST} more, on the full page.</p>` : '');
@@ -229,7 +292,7 @@ function zoomPicture(view, { areaHref, taskHref }) {
   function card(t, r, k) {
     const group = t.group && t.group !== t.name ? `<small>${esc(t.group)}</small>` : '';
     return `<div class="task" data-id="${esc(t.id)}" data-name="${esc(t.name)}" data-area="${esc(t.area)}" data-who="${esc(t.who.join('|'))}" data-rect="${rectOf(rects.get(t.id))}" style="${place(r)}">`
-      + `<div class="face" style="width:${CARD.w}px;height:${CARD.h}px;transform:scale(${k});--larger:${round(Math.min(LARGEST_WORDS, Math.max(1, 1 / k)))}">${into(t.id, `${group}<b>${esc(t.name)}</b>${people.length > 1 ? `<em>${esc(t.who.join(', '))}</em>` : ''}`, { classes: 'cover' })}</div>`
+      + `<div class="face" style="width:${CARD.w}px;height:${CARD.h}px;transform:scale(${k})">${into(t.id, `${group}<b>${esc(t.name)}</b>${people.length > 1 ? `<em>${esc(t.who.join(', '))}</em>` : ''}`, { classes: 'cover' })}</div>`
       + `<div class="inside detail" tabindex="-1" role="group" aria-label="${esc(t.name)}" style="width:${DETAIL.w}px;height:${DETAIL.h}px;transform:scale(${CARD.w / DETAIL.w * k})">${detail(t)}</div></div>`;
   }
 
@@ -247,7 +310,8 @@ function zoomPicture(view, { areaHref, taskHref }) {
     const gates = [...gatesAt(16, arriving, 'from', room, taskOf), ...gatesAt(INSIDE.w - GATE.w - 16, leaving, 'to', room, taskOf)];
     const solid = [...at.values(), ...gates.map((g) => g.rect)];
     const beside = (start, length, gap, low, high) => [...new Set([...at.values()].flatMap((r) => [r[start] - gap * k / 2, r[start] + r[length] + gap * k / 2]).map(Math.round))].filter((n) => n > low && n < high);
-    const lanes = { rows: beside('y', 'h', CARD.gapY, 108, INSIDE.h - 8), columns: beside('x', 'w', CARD.gapX, 8, INSIDE.w - 8) };
+    const exits = new Map(gates.map(({ rect, end }) => [rect, end === 'from' ? (rect.x + rect.w + room.x) / 2 : (rect.x + room.x + room.w) / 2]));
+    const lanes = { exits, rows: beside('y', 'h', CARD.gapY, 108, INSIDE.h - 8), columns: beside('x', 'w', CARD.gapX, 8, INSIDE.w - 8) };
     const join = (p, q, l) => ({ ...around(p, q, solid.filter((r) => r !== p && r !== q), lanes), link: l });
     const arrows = [
       ...within.map((l) => join(at.get(l.from), at.get(l.to), l)),
@@ -265,34 +329,42 @@ function zoomPicture(view, { areaHref, taskHref }) {
   const main = [...between].map(([key, ls]) => {
     const [from, to] = key.split('>');
     const passing = ls.filter((l) => l.passes);
-    const path = straight(rects.get(from), rects.get(to), between.has(`${to}>${from}`) ? 16 : 0);
+    const pts = betweenAreas(rects.get(from), rects.get(to), frame, between.has(`${to}>${from}`));
     const said = [...new Set(passing.flatMap((l) => l.carries))];
     const first = said[0] || `${taskOf(ls[0].from).name} leads to ${taskOf(ls[0].to).name}`;
-    const label = `<div class="says" style="left:${round(path.middle.x)}px;top:${round(path.middle.y)}px" title="${esc(said.join('; ') || first)}"><span>${esc(first)}</span>${ls.length > 1 ? ` <b>+${ls.length - 1}</b>` : ''}</div>`;
-    return { from, to, path: arrowPath(path.d, linkClass({ passes: passing.length > 0, main: ls.some((l) => l.main) })), label };
+    const text = first + (ls.length > 1 ? ` +${ls.length - 1}` : '');
+    const title = esc(`${areaOf(from).name} → ${areaOf(to).name} — ${said.join('; ') || first}`);
+    return { from, to, pts, text, title, classes: linkClass({ passes: passing.length > 0, main: ls.some((l) => l.main) }) };
   });
+  const taken = areas.map((a) => rects.get(a.id));
+  for (const { pts } of main) {
+    for (const p of [pts[0], pts.at(-1)]) taken.push({ x: p.x - 10, y: p.y - 10, w: 20, h: 20 });
+  }
+  for (const edge of [...main].sort((a, b) => a.pts.length - b.pts.length)) edge.label = labelOn(edge.pts, edge.text, taken, frame);
   const threads = [...people, ...systems].flatMap((p) => p.areas.map((id) => `<path class="thread" data-of="${p.id}" d="${straight(rects.get(p.id), rects.get(id)).d}"/>`)).join('');
   const swatches = (ids) => (ids.length ? `<i class="swatches">${ids.map(areaOf).map((a) => `<i style="${tint(a)}" title="${esc(a.name)}"></i>`).join('')}</i>` : '');
-  const heading = (text, x) => `<div class="colhead" style="left:${x}px">${text}</div>`;
+  const heading = (text, grid, x) => `<div class="colhead" style="left:${x}px;top:${(size.h - grid.h) / 2 - 28}px;width:${grid.w}px">${text}</div>`;
   const whole = { x: -14, y: -34, w: size.w + 28, h: size.h + 54 };
 
   const html = [
     `<div class="world" data-id="product" data-name="${esc(view.name)}" data-rect="${rectOf(whole)}"><div class="frame" style="${place(frame)}"><b>${esc(view.name)}</b></div>`,
-    `<svg aria-hidden="true"><defs><marker id="arrow-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs></svg><svg class="far" aria-hidden="true">${threads}${main.map((m) => m.path).join('')}</svg>`,
-    people.length ? heading('Who takes part', 0) : '',
+    `<svg aria-hidden="true"><defs><marker id="arrow-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs></svg><svg class="far">${threads}${main.map((m) => arrowPath(rounded(m.pts), m.classes, !m.label && m.title)).join('')}</svg>`,
+    people.length ? heading('Who takes part', left, 0) : '',
     ...people.map((p) => `<button type="button" class="person" id="${p.id}" data-show="${p.id}" data-who="${esc(p.who)}" aria-pressed="false" style="${place(rects.get(p.id))}"><span>${esc(p.name)}</span>${swatches(p.areas)}</button>`),
-    systems.length ? heading('What it works with', size.w - SYSTEM.w) : '',
+    systems.length ? heading('What it works with', right, size.w - right.w) : '',
     ...systems.map((s) => `<button type="button" class="system" id="${s.id}" data-show="${s.id}" data-areas="${esc(s.areas.join(' '))}" aria-pressed="false" title="${esc(s.summary || s.name)}" style="${place(rects.get(s.id))}"><span>${esc(s.name)}</span>${swatches(s.areas)}</button>`),
     ...areas.map((a, i) => [
       `<div class="zone" data-id="${esc(a.id)}" data-name="${esc(a.name)}" data-tint="${a.tint}" data-who="${esc([...new Set(a.tasks.flatMap((t) => t.who))].join('|'))}" data-rect="${rectOf(rects.get(a.id))}" style="${place(rects.get(a.id))};${tint(a)}">`,
       into(a.id, `<b>${esc(a.name)}</b><span>${esc(a.summary)}</span><em>${plural(a.tasks.length, 'task')}</em>`, { classes: 'cover' }),
       `<div class="inside" tabindex="-1" role="group" aria-label="${esc(a.name)}" style="width:${INSIDE.w}px;height:${round(INSIDE.h)}px;transform:scale(${insideScale})">${insides[i].html}</div></div>`,
     ].join('')),
-    ...main.map((m) => m.label),
+    ...main.map(({ label, text, title }) => label
+      ? `<div class="says" role="img" tabindex="0" aria-label="${title}" title="${title}" style="${place(label)}"><span>${label.w === 24 ? '…' : esc(text)}</span></div>`
+      : ''),
     '</div>',
   ].join('');
   const at = (list) => list.map((x) => ({ id: x.id, ...rects.get(x.id) }));
-  return { html, geometry: { size, frame, areas: at(areas), people: at(people), systems: at(systems), between: main.map(({ from, to }) => ({ from, to })), insides: insides.map(({ html: _, ...rest }) => rest) } };
+  return { html, geometry: { size, frame, areas: at(areas), people: at(people), systems: at(systems), between: main.map(({ from, to, pts, label }) => ({ from, to, pts, label })), insides: insides.map(({ html: _, ...rest }) => rest) } };
 }
 
 module.exports = { zoomPicture, INSIDE };

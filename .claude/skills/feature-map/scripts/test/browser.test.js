@@ -7,6 +7,7 @@ const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { tmp, read, write, edit, fmap, repo, copy } = require('../testing/harness');
 const { chrome } = require('../testing/chrome');
+const { homePage } = require('../lib/home');
 const { SCHEMA_VERSION } = require('../lib/store');
 const { guidanceBySettings: clarify, invoiceStatusBySettings: invoiceLife, roundClosing, bid: wideFlowchart, paperCapture: narrowFlowchart, STAGES } = require('../testing/samples');
 
@@ -131,6 +132,48 @@ test('with the zoom movement switched off, each step is there at once, scrolling
 test('a device set to reduce motion starts with the zoom movement off', async () => {
   const tab = await browser.open(url('index.html'), WIDE, { calm: true });
   assert.strictEqual(await tab.eval(switched), 'false');
+});
+
+test('a busy front picture keeps roles, handovers and task text separate', async (t) => {
+  const areas = ['Purchasing and supplier contracts', 'Approvals', 'Accounts', 'Reports'].map((name, i) => ({ d: { id: 'area' + i, name, summary: 'Review orders, update contracts, and manage invoices and credit notes for every supplier in the purchasing organisation.' } }));
+  const tasks = Array.from({ length: 25 }, (_, i) => ({
+    area: areas[Math.max(0, i - 21)].d.id, cap: { name: 'Contracts' }, flows: [], rules: [],
+    f: { id: 'task' + i, name: 'Submit, reject, cancel, or move a supplier invoice', summary: 'Review an invoice.',
+      actors: i === 0 ? ['Buyer', 'Contract approver'] : [i === 1 ? 'A program that calls the purchasing service' : 'Officer ' + i] },
+  }));
+  const handovers = [[0, 22], [22, 0], [22, 23], [23, 24]].map(([from, to]) => ({
+    from: 'task' + from, to: 'task' + to, carries: 'The submitted invoice awaiting department review',
+  }));
+  const kit = { AT: { area: String, task: String }, href: (_, id) => id, esc: String, heading: () => '', notYet: () => '', link: () => '' };
+  const { body } = homePage(kit, {}, { areas, tasks, handovers, get: () => undefined, opens: [], route: [], product: { name: 'Demo' } }, { hero: '<p class="lead">Demo</p>', notes: '' });
+  const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  fs.writeFileSync(path.join(root, 'busy.html'), page.replace(/(<main [^>]*>)[\s\S]*?<\/main>/, `$1${body}</main>`));
+  const tab = await browser.open(url('busy.html'), WIDE, { calm: true });
+  t.after(forget(tab));
+  const cuts = (selector) => tab.eval(`[...document.querySelectorAll('${selector}')].filter(e => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)`);
+  const collisions = await tab.eval(`(() => {
+    const rects = s => [...document.querySelectorAll(s)].map(e => e.getBoundingClientRect());
+    const taken = rects('.zone');
+    return rects('.says').filter(a => {
+      const overlaps = taken.some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+      taken.push(a);
+      return overlaps;
+    }).length;
+  })()`);
+  const roles = await cuts('.person span');
+  const summaries = await cuts('.zone > .cover span');
+  assert.strictEqual(await tab.eval("new Set([...document.querySelectorAll('.person')].map(e => e.offsetLeft)).size > 1"), true);
+  await tab.eval(click('.lens summary'));
+  await tab.eval(click('.lens button[data-show="person-3"]'));
+  assert.deepStrictEqual(await tab.eval("[document.querySelector('.lens details').open, document.querySelector('.lens summary').textContent, document.querySelector('#person-3').ariaPressed]"), [false, 'A program that calls the purchasing service', 'true']);
+  await tab.eval(click('#person-3'));
+  assert.strictEqual(await tab.eval("document.querySelector('.lens summary').textContent"), 'Everyone');
+  await tab.eval(click('.zone>.cover'));
+  const clipped = await cuts('.zone[data-id="area0"] :is(.task .cover,.task .cover > *,.gate)');
+  assert.ok(await tab.eval("[...document.querySelectorAll('.zone[data-id=\"area0\"] .task')].every(t => t.querySelector('em').getBoundingClientRect().bottom < t.getBoundingClientRect().bottom - 1)"));
+  await tab.eval(click('.task .cover'));
+  const overlap = await tab.eval("document.querySelector('.detail > .title').getBoundingClientRect().bottom > document.querySelector('.detail .body').getBoundingClientRect().top");
+  assert.deepStrictEqual({ collisions, roles, summaries, clipped, overlap }, { collisions: 0, roles: [], summaries: [], clipped: [], overlap: false });
 });
 
 test('on the front picture', async (t) => {

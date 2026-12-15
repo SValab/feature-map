@@ -177,6 +177,13 @@
   function showOnly(id) {
     const chosen = $(`.world [data-show="${id}"][aria-pressed="true"]`) ? '' : id;
     const source = chosen ? document.getElementById(chosen) : null;
+    const picker = $('.lens details');
+    if (picker) {
+      const summary = $('summary', picker);
+      summary.textContent = source ? $('span', source).textContent : 'Everyone';
+      if (picker.contains(document.activeElement)) summary.focus();
+      picker.open = false;
+    }
     $$('[data-show]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.show === chosen)));
     const touches = (b) => {
       if (!source) return true;
@@ -208,12 +215,22 @@
     if (id !== PRODUCT) document.getElementById(id).scrollIntoView();
   }
 
+  function fitLabels() {
+    let labels = $$('.cover,.gate,.detail>.title');
+    for (let percent = 95; percent > 0; percent -= 5) {
+      labels = labels.filter((el) => el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
+      if (!labels.length) break;
+      for (const el of labels) el.style.setProperty('--fit', percent / 100);
+    }
+  }
+
   function show(chosen) {
     view = roomForPicture.matches ? chosen : 'words';
     front.dataset.view = view;
     document.body.classList.toggle('picture', view === 'picture');
     $$('[data-view]', $('.views')).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
     if (view === 'picture') {
+      fitLabels();
       camera = fit(here);
       draw();
     } else {
